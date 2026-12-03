@@ -1,6 +1,17 @@
 package com.example.model
 
 /**
+ * High-frequency live 3DoF head pose telemetry kept separate from VrSettings
+ * so sensor updates never trigger settings/WindowManager/UI thrashing.
+ */
+data class HeadPose(
+    val yaw: Float = 0f,
+    val pitch: Float = 0f,
+    val roll: Float = 0f,
+    val sensorName: String = "Game Rotation Vector (Gyro+Accel)"
+)
+
+/**
  * Configuration settings for SBS (Side-by-Side) VR projection.
  */
 data class VrSettings(
@@ -10,8 +21,8 @@ data class VrSettings(
     val scale: Float = 0.95f,
     // Vertical optical alignment (-0.3f to +0.3f)
     val yOffset: Float = 0.0f,
-    // Aspect ratio stretch/compression correction (0.6f to 1.5f) - >1.0 ensures wide cinema aspect
-    val aspectCorrection: Float = 1.15f,
+    // Aspect ratio stretch/compression correction (0.6f to 1.55f) - >1.0 ensures wide YouTube VR cinema aspect
+    val aspectCorrection: Float = 1.16f,
     // Headset lens focal length in millimeters (25mm to 75mm, typical Gear VR is ~42mm)
     val focalLength: Float = 42.0f,
     // Brown-Conrady Barrel Distortion K1 (radial quadratic curvature)
@@ -94,10 +105,18 @@ data class VrSettings(
     val lastVoiceCommand: String = "Voice Ready: Say \"Click\", \"Swipe Left\", \"Home\", \"Back\"",
     // Curved Cinema Screen Display Mode: applies concave cylindrical theater screen curvature to SBS video feed
     val cinemaScreenEnabled: Boolean = true,
-    // Cylindrical horizontal cinema screen curvature intensity (0.0f = flat, 0.32f = subtle IMAX curve, 0.80f = deep dome)
-    val cinemaCurvature: Float = 0.32f,
+    // Virtual cinema screen distance in meters (1.0m to 5.0m, default 2.0m)
+    val cinemaScreenDistance: Float = 2.0f,
+    // Virtual cinema screen width in meters (1.2m to 4.8m, default 3.05m for YouTube VR wide feel)
+    val cinemaScreenWidth: Float = 3.05f,
+    // Virtual cinema screen aspect ratio (default 1.777f for 16:9 YouTube VR widescreen)
+    val cinemaAspectRatio: Float = 1.777f,
+    // Cylindrical horizontal cinema screen curvature intensity (0.0f = flat, 0.38f = YouTube VR theater curve, 0.80f = deep dome)
+    val cinemaCurvature: Float = 0.38f,
     // Ambient theater bounce glow around the curved cinema screen edges
     val cinemaAmbientGlow: Boolean = true,
+    // Stereo input mode: 0 = 2D Screen Capture Fallback, 1 = SBS Split, 2 = Top-Bottom, 3 = Estimated Depth (Simulated)
+    val stereoInputMode: Int = STEREO_INPUT_2D_FALLBACK,
     // Selected preset name
     val presetName: String = PRESET_GEAR_VR_S23,
     // Epoch timestamp when settings were explicitly saved
@@ -130,11 +149,17 @@ data class VrSettings(
         const val HEAD_TRACKING_GAZE_AIM = 1
         const val HEAD_TRACKING_CINEMA_CANVAS = 2
 
+        const val STEREO_INPUT_2D_FALLBACK = 0
+        const val STEREO_INPUT_SBS = 1
+        const val STEREO_INPUT_TOP_BOTTOM = 2
+        const val STEREO_INPUT_ESTIMATED_DEPTH = 3
+
         const val TOUCHPAD_MODE_POINTER = 0
         const val TOUCHPAD_MODE_SCROLL = 1
         const val TOUCHPAD_MODE_ZOOM_IPD = 2
 
         const val PRESET_GEAR_VR_S23 = "Gear VR (Galaxy S23+)"
+        const val PRESET_YOUTUBE_VR = "YouTube VR Wide"
         const val PRESET_CINEMA = "Cinema"
         const val PRESET_FLAT = "Flat"
         const val PRESET_CURVED = "Curved"
@@ -147,6 +172,30 @@ data class VrSettings(
 
         fun getPreset(name: String): VrSettings {
             return when (name) {
+                PRESET_YOUTUBE_VR -> VrSettings(
+                    ipdOffset = 0.01f,
+                    scale = 0.96f,
+                    yOffset = 0.0f,
+                    aspectCorrection = 1.18f,
+                    focalLength = 42.0f,
+                    barrelK1 = 0.07f,
+                    barrelK2 = 0.018f,
+                    barrelK3 = 0.005f,
+                    splitGapWidth = 0.01f,
+                    maskType = 0,
+                    brightness = 1.05f,
+                    touchPassThrough = true,
+                    parallax3D = 0.008f,
+                    isPaused = false,
+                    chromaticAberration = false,
+                    cinemaScreenEnabled = true,
+                    cinemaScreenDistance = 2.0f,
+                    cinemaScreenWidth = 3.25f,
+                    cinemaAspectRatio = 1.85f,
+                    cinemaCurvature = 0.44f,
+                    cinemaAmbientGlow = true,
+                    presetName = PRESET_YOUTUBE_VR
+                )
                 PRESET_CINEMA, PRESET_CURVED_CINEMA -> VrSettings(
                     ipdOffset = 0.01f,
                     scale = 0.96f,
@@ -164,15 +213,18 @@ data class VrSettings(
                     isPaused = false,
                     chromaticAberration = false,
                     cinemaScreenEnabled = true,
-                    cinemaCurvature = 0.40f,
+                    cinemaScreenDistance = 2.0f,
+                    cinemaScreenWidth = 3.15f,
+                    cinemaAspectRatio = 1.777f,
+                    cinemaCurvature = 0.42f,
                     cinemaAmbientGlow = true,
-                    presetName = PRESET_CINEMA
+                    presetName = if (name == PRESET_CURVED_CINEMA) PRESET_CURVED_CINEMA else PRESET_CINEMA
                 )
                 PRESET_FLAT, PRESET_CINEMA_FLAT -> VrSettings(
                     ipdOffset = 0.0f,
-                    scale = 0.96f,
+                    scale = 0.97f,
                     yOffset = 0.0f,
-                    aspectCorrection = 1.12f,
+                    aspectCorrection = 1.16f,
                     focalLength = 50.0f,
                     barrelK1 = 0.0f,
                     barrelK2 = 0.0f,
@@ -185,15 +237,18 @@ data class VrSettings(
                     isPaused = false,
                     chromaticAberration = false,
                     cinemaScreenEnabled = false,
+                    cinemaScreenDistance = 2.0f,
+                    cinemaScreenWidth = 3.05f,
+                    cinemaAspectRatio = 1.777f,
                     cinemaCurvature = 0.0f,
                     cinemaAmbientGlow = false,
-                    presetName = PRESET_FLAT
+                    presetName = if (name == PRESET_CINEMA_FLAT) PRESET_CINEMA_FLAT else PRESET_FLAT
                 )
                 PRESET_CURVED, PRESET_CURVED_3D -> VrSettings(
                     ipdOffset = 0.02f,
                     scale = 0.96f,
                     yOffset = 0.0f,
-                    aspectCorrection = 1.25f,
+                    aspectCorrection = 1.22f,
                     focalLength = 40.0f,
                     barrelK1 = 0.08f,
                     barrelK2 = 0.02f,
@@ -206,15 +261,18 @@ data class VrSettings(
                     isPaused = false,
                     chromaticAberration = true,
                     cinemaScreenEnabled = true,
-                    cinemaCurvature = 0.58f,
+                    cinemaScreenDistance = 2.0f,
+                    cinemaScreenWidth = 3.20f,
+                    cinemaAspectRatio = 1.85f,
+                    cinemaCurvature = 0.56f,
                     cinemaAmbientGlow = true,
-                    presetName = PRESET_CURVED
+                    presetName = if (name == PRESET_CURVED_3D) PRESET_CURVED_3D else PRESET_CURVED
                 )
                 PRESET_GEAR_VR_S23, "Gear VR" -> VrSettings(
                     ipdOffset = 0.01f,
                     scale = 0.95f,
                     yOffset = 0.0f,
-                    aspectCorrection = 1.15f,
+                    aspectCorrection = 1.16f,
                     focalLength = 42.0f,
                     barrelK1 = 0.08f,
                     barrelK2 = 0.02f,
@@ -227,36 +285,18 @@ data class VrSettings(
                     isPaused = false,
                     chromaticAberration = false,
                     cinemaScreenEnabled = true,
-                    cinemaCurvature = 0.32f,
+                    cinemaScreenDistance = 2.0f,
+                    cinemaScreenWidth = 3.05f,
+                    cinemaAspectRatio = 1.777f,
+                    cinemaCurvature = 0.38f,
                     cinemaAmbientGlow = true,
                     presetName = PRESET_GEAR_VR_S23
-                )
-                PRESET_CURVED_CINEMA -> VrSettings(
-                    ipdOffset = 0.01f,
-                    scale = 0.96f,
-                    yOffset = 0.0f,
-                    aspectCorrection = 1.18f,
-                    focalLength = 44.0f,
-                    barrelK1 = 0.06f,
-                    barrelK2 = 0.015f,
-                    barrelK3 = 0.005f,
-                    splitGapWidth = 0.01f,
-                    maskType = 0,
-                    brightness = 1.05f,
-                    touchPassThrough = true,
-                    parallax3D = 0.010f,
-                    isPaused = false,
-                    chromaticAberration = false,
-                    cinemaScreenEnabled = true,
-                    cinemaCurvature = 0.42f,
-                    cinemaAmbientGlow = true,
-                    presetName = PRESET_CURVED_CINEMA
                 )
                 PRESET_CARDBOARD -> VrSettings(
                     ipdOffset = 0.0f,
                     scale = 0.92f,
                     yOffset = 0.0f,
-                    aspectCorrection = 1.12f,
+                    aspectCorrection = 1.14f,
                     focalLength = 37.0f,
                     barrelK1 = 0.12f,
                     barrelK2 = 0.04f,
@@ -268,7 +308,10 @@ data class VrSettings(
                     parallax3D = 0.004f,
                     isPaused = false,
                     chromaticAberration = false,
-                    cinemaScreenEnabled = false,
+                    cinemaScreenEnabled = true,
+                    cinemaScreenDistance = 2.0f,
+                    cinemaScreenWidth = 2.95f,
+                    cinemaAspectRatio = 1.777f,
                     cinemaCurvature = 0.25f,
                     cinemaAmbientGlow = true,
                     presetName = PRESET_CARDBOARD
@@ -277,7 +320,7 @@ data class VrSettings(
                     ipdOffset = 0.01f,
                     scale = 0.95f,
                     yOffset = 0.0f,
-                    aspectCorrection = 1.15f,
+                    aspectCorrection = 1.16f,
                     focalLength = 45.0f,
                     barrelK1 = 0.06f,
                     barrelK2 = 0.015f,
@@ -290,51 +333,12 @@ data class VrSettings(
                     isPaused = false,
                     chromaticAberration = false,
                     cinemaScreenEnabled = true,
-                    cinemaCurvature = 0.28f,
+                    cinemaScreenDistance = 2.0f,
+                    cinemaScreenWidth = 3.05f,
+                    cinemaAspectRatio = 1.777f,
+                    cinemaCurvature = 0.34f,
                     cinemaAmbientGlow = true,
                     presetName = PRESET_DAYDREAM
-                )
-                PRESET_CINEMA_FLAT -> VrSettings(
-                    ipdOffset = 0.0f,
-                    scale = 0.98f,
-                    yOffset = 0.0f,
-                    aspectCorrection = 1.20f,
-                    focalLength = 50.0f,
-                    barrelK1 = 0.0f,
-                    barrelK2 = 0.0f,
-                    barrelK3 = 0.0f,
-                    splitGapWidth = 0.0f,
-                    maskType = 0,
-                    brightness = 1.0f,
-                    touchPassThrough = true,
-                    parallax3D = 0.0f,
-                    isPaused = false,
-                    chromaticAberration = false,
-                    cinemaScreenEnabled = false,
-                    cinemaCurvature = 0.0f,
-                    cinemaAmbientGlow = false,
-                    presetName = PRESET_CINEMA_FLAT
-                )
-                PRESET_CURVED_3D -> VrSettings(
-                    ipdOffset = 0.02f,
-                    scale = 0.96f,
-                    yOffset = 0.0f,
-                    aspectCorrection = 1.18f,
-                    focalLength = 40.0f,
-                    barrelK1 = 0.10f,
-                    barrelK2 = 0.03f,
-                    barrelK3 = 0.01f,
-                    splitGapWidth = 0.01f,
-                    maskType = 0,
-                    brightness = 1.1f,
-                    touchPassThrough = true,
-                    parallax3D = 0.012f,
-                    isPaused = false,
-                    chromaticAberration = true,
-                    cinemaScreenEnabled = true,
-                    cinemaCurvature = 0.50f,
-                    cinemaAmbientGlow = true,
-                    presetName = PRESET_CURVED_3D
                 )
                 else -> VrSettings(presetName = PRESET_CUSTOM)
             }

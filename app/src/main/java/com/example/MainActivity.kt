@@ -139,13 +139,17 @@ fun MainContent(viewModel: MainViewModel) {
     val accessibilityEnabled by viewModel.accessibilityEnabled.collectAsStateWithLifecycle()
     val touchpadDeviceName by viewModel.touchpadDeviceName.collectAsStateWithLifecycle()
 
-    // Continuously feed clean frames of the app UI into VrFrameHolder (zero overlay feedback loop)
+    // Feed preview frames for in-app LiveSbsPreview only when VR overlay is NOT running
+    // (when overlay is active, MediaProjection streams at 60fps directly on GPU SurfaceTexture)
     LaunchedEffect(isOverlayActive, currentScreen) {
-        delay(50L)
-        if (activity != null) {
-            VrFrameHolder.captureFromActivity(activity)
-        } else {
-            VrFrameHolder.captureFromView(localView.rootView)
+        if (isOverlayActive) return@LaunchedEffect
+        delay(80L)
+        if (VrFrameHolder.isMainActivityVisible) {
+            if (activity != null) {
+                VrFrameHolder.captureFromActivity(activity)
+            } else {
+                VrFrameHolder.captureFromView(localView.rootView)
+            }
         }
         while (isActive) {
             if (VrFrameHolder.isMainActivityVisible) {
@@ -155,7 +159,7 @@ fun MainContent(viewModel: MainViewModel) {
                     VrFrameHolder.captureFromView(localView.rootView)
                 }
             }
-            delay(if (isOverlayActive) 38L else 300L)
+            delay(450L)
         }
     }
 

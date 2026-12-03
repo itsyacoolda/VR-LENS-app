@@ -1,10 +1,11 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,13 +21,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,71 +35,68 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Adjust
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Help
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ScreenDestination
 import com.example.model.VrSettings
-import com.example.ui.components.AiHandGestureControlDeck
 import com.example.ui.components.LiveSbsPreview
 import com.example.ui.components.QuickAppLauncher
 import com.example.ui.components.VrHeadTrackingDeck
-import com.example.ui.components.VrOnboardingWizard
 import com.example.ui.theme.VrCardBorder
 import com.example.ui.theme.VrCardSurface
 import com.example.ui.theme.VrCyanNeon
 import com.example.ui.theme.VrDeepSpace
 import com.example.ui.theme.VrGreenNeon
+import com.example.ui.theme.VrRedAlert
 import com.example.ui.theme.VrTextPrimary
 import com.example.ui.theme.VrTextSecondary
 import com.example.ui.theme.VrVioletNeon
@@ -129,41 +126,42 @@ fun HomeScreen(
     onTriggerVoiceCommand: (String) -> Unit,
     onPresetSelected: (String) -> Unit,
     onNavigate: (ScreenDestination) -> Unit,
-    onSetTouchpadMode: (Int) -> Unit = {},
-    onRecenterCursor: () -> Unit = {},
-    onToggleSimpleUiMode: (Boolean) -> Unit = {},
-    onSetOnboardingStep: (Int) -> Unit = {},
-    onCompleteOnboarding: () -> Unit = {},
-    onRestartOnboarding: () -> Unit = {},
-    onSaveConfiguration: (String) -> Unit = {},
-    onRestoreConfiguration: () -> Boolean = { false },
-    onResumeDashboard: () -> Unit = {}
+    onSetTouchpadMode: (Int) -> Unit,
+    onRecenterCursor: () -> Unit,
+    onToggleSimpleUiMode: (Boolean) -> Unit,
+    onSetOnboardingStep: (Int) -> Unit,
+    onCompleteOnboarding: () -> Unit,
+    onRestartOnboarding: () -> Unit,
+    onSaveConfiguration: (String) -> Unit,
+    onRestoreConfiguration: () -> Boolean,
+    onResumeDashboard: () -> Unit
 ) {
     val context = LocalContext.current
-    var showRecalibrateDialog by remember { mutableStateOf(false) }
-    var saveNoticeMessage by remember { mutableStateOf<String?>(null) }
 
-    // MediaProjection screen capture launcher
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             onStartOverlay(result.resultCode, result.data!!)
-            Toast.makeText(context, "VR SBS Started! Insert phone into headset", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "VR SBS Overlay Activated! Insert phone into headset", Toast.LENGTH_LONG).show()
         } else {
             Toast.makeText(context, "Screen capture permission required for VR SBS mirroring", Toast.LENGTH_SHORT).show()
         }
     }
 
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.6f,
-        targetValue = 1.0f,
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.03f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = FastOutSlowInEasing),
+            animation = tween(1000, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "pulseAlpha"
+        label = "pulseScale"
     )
 
     Column(
@@ -171,1141 +169,420 @@ fun HomeScreen(
             .fillMaxSize()
             .background(VrDeepSpace)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Hero Banner Box with Shay Tech Branding
-        val heroImageBitmap = remember(context) {
-            try {
-                val opts = BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                }
-                BitmapFactory.decodeResource(
-                    context.resources,
-                    R.drawable.img_vr_hero_1790343009512,
-                    opts
-                )?.asImageBitmap()
-            } catch (_: Exception) {
-                null
-            }
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(150.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .border(1.dp, VrCardBorder, RoundedCornerShape(20.dp))
-        ) {
-            if (heroImageBitmap != null) {
+        Column(modifier = Modifier.fillMaxWidth().widthIn(max = 640.dp)) {
+            // Hero Banner
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(168.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .border(1.dp, VrCardBorder, RoundedCornerShape(20.dp))
+            ) {
                 Image(
-                    bitmap = heroImageBitmap,
+                    painter = painterResource(id = R.drawable.img_vr_hero_1790343009512),
                     contentDescription = "VR Headset Banner",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Transparent,
-                                Color(0xCC090D14),
-                                Color(0xF2090D14)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color(0xCC090D14), Color(0xF2090D14))
                             )
                         )
-                    )
-            )
-
-            // Top-Right Creator Badge
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xD90A101D))
-                    .border(1.dp, VrCyanNeon.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = "⚡ SHAY TECH VR",
-                    color = VrCyanNeon,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.sp
                 )
-            }
 
-            // Banner Title Overlay
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(14.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (isOverlayActive) VrGreenNeon else VrCyanNeon)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                // Simple / Pro Mode Pill
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xCC0B101B))
+                        .border(1.dp, VrCardBorder, RoundedCornerShape(20.dp))
+                        .clickable { onToggleSimpleUiMode(!settings.isSimpleUiMode) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("ui_mode_toggle_pill"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = if (isOverlayActive) "VR SBS ONLINE" else "SAMSUNG GEAR VR & S23+",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isOverlayActive) VrGreenNeon else VrCyanNeon,
-                        letterSpacing = 1.5.sp,
+                        text = if (settings.isSimpleUiMode) "Simple UI" else "Pro Controls",
+                        color = if (settings.isSimpleUiMode) VrCyanNeon else VrVioletNeon,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "VR SBS Cinema & Trackpad",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = VrTextPrimary,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            }
-        }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // =========================================================================
-        // ONBOARDING WIZARD (HIDES COMPLEX TOGGLES UNTIL CALIBRATION IS FINISHED)
-        // =========================================================================
-        if (!settings.hasCompletedOnboarding) {
-            VrOnboardingWizard(
-                settings = settings,
-                onStepChanged = onSetOnboardingStep,
-                onComplete = onCompleteOnboarding,
-                onStartVr = {
-                    if (!isOverlayActive) {
-                        val mediaProjectionManager =
-                            context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
-                        mediaProjectionLauncher.launch(mediaProjectionManager.createScreenCaptureIntent())
-                    }
-                },
-                onUpdateSettings = onUpdateSettings,
-                onPresetSelected = onPresetSelected,
-                onAdjustScale = onAdjustScale,
-                onAdjustSplit = onAdjustSplit,
-                onMoveCursor = onMoveCursor,
-                onPulseCursorClick = onPulseCursorClick,
-                onRecenterCursor = onRecenterCursor
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Show real-time optical SBS preview while adjusting sliders in the wizard
-            LiveSbsPreview(settings = settings)
-
-            Spacer(modifier = Modifier.height(24.dp))
-            return@Column
-        }
-
-        // Calibrated status banner with Re-run Wizard button
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1A2A)),
-            border = BorderStroke(1.dp, VrGreenNeon.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(14.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Text("🎓", fontSize = 16.sp)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = "Calibrated: ${settings.presetName}",
-                            color = VrGreenNeon,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
-                        )
-                        Text(
-                            text = "Tap recalibrate anytime to change headsets or zoom",
-                            color = VrTextSecondary,
-                            fontSize = 10.5.sp
-                        )
-                    }
-                }
-                Button(
-                    onClick = { showRecalibrateDialog = true },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B)),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text("Recalibrate", color = VrCyanNeon, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        if (showRecalibrateDialog) {
-            AlertDialog(
-                onDismissRequest = { showRecalibrateDialog = false },
-                containerColor = Color(0xFF0F1A2A),
-                icon = {
-                    Icon(Icons.Default.Tune, contentDescription = null, tint = VrCyanNeon)
-                },
-                title = {
-                    Text("Recalibrate VR Headset?", color = VrTextPrimary, fontWeight = FontWeight.Bold)
-                },
-                text = {
-                    Text(
-                        text = "Your current calibration (${settings.presetName}) is already safely saved in device storage.\n\nDo you want to re-run the 5-step calibration wizard, or keep using your saved setup?",
-                        color = VrTextSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            showRecalibrateDialog = false
-                            onRestartOnboarding()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = VrCyanNeon)
-                    ) {
-                        Text("Re-run Wizard", color = Color.Black, fontWeight = FontWeight.Bold)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showRecalibrateDialog = false }) {
-                        Text("Keep Current Setup", color = VrGreenNeon, fontWeight = FontWeight.Bold)
-                    }
-                }
-            )
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // =========================================================================
-        // USER-FRIENDLY MODE SELECTOR: SIMPLE MODE vs PRO EXPERT CONTROLS
-        // =========================================================================
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
-            border = BorderStroke(1.dp, VrCardBorder),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                // Simple Mode Tab
-                Box(
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (settings.isSimpleUiMode) VrCyanNeon else Color.Transparent)
-                        .clickable { onToggleSimpleUiMode(true) }
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "✨",
-                            fontSize = 14.sp
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "Simple Mode",
-                                color = if (settings.isSimpleUiMode) Color.Black else VrTextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
-                            Text(
-                                text = "1-Tap & Friendly",
-                                color = if (settings.isSimpleUiMode) Color(0xFF1E293B) else VrTextSecondary,
-                                fontSize = 9.5.sp
-                            )
-                        }
-                    }
-                }
-
-                // Pro Controls Tab
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (!settings.isSimpleUiMode) VrVioletNeon else Color.Transparent)
-                        .clickable { onToggleSimpleUiMode(false) }
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "🛠️",
-                            fontSize = 14.sp
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "Pro Controls",
-                                color = if (!settings.isSimpleUiMode) Color.Black else VrTextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
-                            Text(
-                                text = "All Optics & Shader",
-                                color = if (!settings.isSimpleUiMode) Color(0xFF1E293B) else VrTextSecondary,
-                                fontSize = 9.5.sp
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // =========================================================================
-        // SAVED CONFIGURATION & STORAGE BACKUP MANAGER
-        // =========================================================================
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("saved_configuration_card"),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0C1526)),
-            border = BorderStroke(1.dp, VrGreenNeon.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .align(Alignment.BottomStart)
+                        .padding(16.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(VrGreenNeon.copy(alpha = 0.15f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Save,
-                                contentDescription = "Saved Setup",
-                                tint = VrGreenNeon,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "SAVED CONFIGURATION",
-                                    color = VrGreenNeon,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 12.sp,
-                                    letterSpacing = 1.sp
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(VrGreenNeon.copy(alpha = 0.2f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "AUTO-SAVED",
-                                        color = VrGreenNeon,
-                                        fontSize = 8.5.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "Active Profile: ${settings.presetName} • Persistent on Device",
-                                color = VrTextSecondary,
-                                fontSize = 10.5.sp
-                            )
-                        }
-                    }
-                }
-
-                // Transient save notice feedback banner
-                AnimatedVisibility(visible = saveNoticeMessage != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF142B20))
-                            .border(1.dp, VrGreenNeon, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = VrGreenNeon, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = saveNoticeMessage ?: "",
-                                color = VrGreenNeon,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = "Your adjustments (Scale ${(settings.scale * 100).toInt()}%, Aspect ${(settings.aspectCorrection * 100).toInt()}%, Curve ${(settings.cinemaCurvature * 100).toInt()}%, IPD & Trackpad) are securely saved to persistent device storage. If you ever click back, your setup is protected.",
-                    color = VrTextPrimary,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Primary Save & Restore Action Buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            onSaveConfiguration(settings.presetName)
-                            saveNoticeMessage = "✓ Settings & ${settings.presetName} saved to device!"
-                            Toast.makeText(context, "💾 App configuration saved to device!", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.weight(1.3f).height(44.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = VrGreenNeon),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Default.Save, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Save Current Setup",
-                            color = Color.Black,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 12.sp
-                        )
-                    }
-
-                    Button(
-                        onClick = {
-                            val restored = onRestoreConfiguration()
-                            if (restored) {
-                                saveNoticeMessage = "↺ Restored saved configuration!"
-                                Toast.makeText(context, "Restored saved configuration!", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, "Saved setup restored! Current settings active.", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier.weight(1f).height(44.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B)),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, if (settings.hasBackupProfile) VrCyanNeon else Color(0xFF334155))
-                    ) {
-                        Icon(Icons.Default.RestartAlt, contentDescription = null, tint = VrCyanNeon, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Restore Setup",
-                            color = VrCyanNeon,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.5.sp
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Permission Banners (Overlay & Accessibility)
-        AnimatedVisibility(visible = !overlayPermissionGranted) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF261505)),
-                border = BorderStroke(1.dp, Color(0xFFFF9100)),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = Color(0xFFFF9100),
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Step 1: Allow Display Over Other Apps",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = Color(0xFFFF9100),
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Needed so the VR SBS screen projects over YouTube and apps.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VrTextSecondary,
-                            fontSize = 11.sp
-                        )
-                    }
-                    Button(
-                        onClick = onRequestOverlayPermission,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF9100)),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Allow", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-
-        if (!accessibilityEnabled) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF161226)),
-                border = BorderStroke(1.dp, VrVioletNeon.copy(alpha = 0.7f)),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.TouchApp,
-                        contentDescription = null,
-                        tint = VrVioletNeon,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Optional: Trusted Touch for Gear VR Trackpad",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = VrVioletNeon,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Enables tapping & clicking inside other apps directly from the trackpad.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VrTextSecondary,
-                            fontSize = 11.sp
-                        )
-                    }
-                    Button(
-                        onClick = onRequestAccessibilityPermission,
-                        colors = ButtonDefaults.buttonColors(containerColor = VrVioletNeon),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Enable", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-
-        // =========================================================================
-        // CARD 1: MASTER 1-TAP VR LAUNCHER CARD
-        // =========================================================================
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(
-                    width = if (isOverlayActive) 2.dp else 1.dp,
-                    color = if (isOverlayActive) VrGreenNeon else VrCyanNeon.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(20.dp)
-                ),
-            colors = CardDefaults.cardColors(containerColor = VrCardSurface),
-            shape = RoundedCornerShape(20.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
+                                .size(8.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    if (isOverlayActive) VrGreenNeon.copy(alpha = pulseAlpha)
-                                    else VrCyanNeon
-                                )
+                                .background(if (isOverlayActive) VrGreenNeon else VrCyanNeon)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text(
-                                text = if (isOverlayActive) "VR SBS ENGINE ONLINE" else "READY TO LAUNCH",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = if (isOverlayActive) VrGreenNeon else VrCyanNeon,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = if (isOverlayActive) "Dual lenses projecting in stereo" else "Tap below, then place phone in headset",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = VrTextSecondary,
-                                fontSize = 11.5.sp
-                            )
-                        }
-                    }
-
-                    if (isOverlayActive) {
-                        Button(
-                            onClick = { onTogglePause() },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (settings.isPaused) VrCyanNeon else Color(0xFF1E293B)
-                            ),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text(
-                                text = if (settings.isPaused) "▶ Resume" else "⏸ Pause",
-                                color = if (settings.isPaused) Color.Black else VrTextPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Master Button: Start or Stop
-                Button(
-                    onClick = {
-                        if (isOverlayActive) {
-                            onStopOverlay()
-                        } else {
-                            val mediaProjectionManager =
-                                context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
-                            mediaProjectionLauncher.launch(mediaProjectionManager.createScreenCaptureIntent())
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("master_sbs_toggle_button"),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isOverlayActive) Color(0xFF3B151E) else VrGreenNeon
-                    ),
-                    border = BorderStroke(
-                        1.5.dp,
-                        if (isOverlayActive) Color(0xFFFF4081) else VrGreenNeon
-                    ),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isOverlayActive) Icons.Default.Stop else Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        tint = if (isOverlayActive) Color(0xFFFF5252) else Color.Black,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = if (isOverlayActive) "⏹️ STOP VR OVERLAY" else "🚀 START VR SBS (1-TAP)",
-                        color = if (isOverlayActive) Color.White else Color.Black,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.5.sp
-                    )
-                }
-
-                if (isOverlayActive) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = { onToggleTouchPeek() },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (settings.isTouchPeekMode) VrCyanNeon else Color(0xFF10281F)
-                        ),
-                        border = BorderStroke(1.dp, VrGreenNeon),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (settings.isTouchPeekMode) "🕶️ Tap to Return to VR SBS" else "👆 Instant Touch Peek Mode (Tap Underlying App)",
-                            color = if (settings.isTouchPeekMode) Color.Black else VrGreenNeon,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
+                            text = if (isOverlayActive) "VR SBS ENGINE ONLINE" else "GEAR VR & MOBILE SBS SUITE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isOverlayActive) VrGreenNeon else VrCyanNeon,
+                            letterSpacing = 1.5.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "VR Lens SBS Overlay",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = VrTextPrimary,
+                        fontWeight = FontWeight.ExtraBold
+                    )
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-        // =========================================================================
-        // CARD: VR HEAD TRACKING & 3DoF GYROSCOPE DECK
-        // =========================================================================
-        VrHeadTrackingDeck(
-            settings = settings,
-            onUpdateSettings = onUpdateSettings,
-            onRecenter = onRecenterCursor
-        )
+            // Quick Onboarding Wizard Banner (dismissible to dashboard)
+            AnimatedVisibility(visible = !settings.hasCompletedOnboarding) {
+                OnboardingBannerCard(
+                    step = settings.onboardingStep,
+                    overlayGranted = overlayPermissionGranted,
+                    accessibilityGranted = accessibilityEnabled,
+                    onNextStep = {
+                        if (settings.onboardingStep < 3) onSetOnboardingStep(settings.onboardingStep + 1)
+                        else onCompleteOnboarding()
+                    },
+                    onSkipToDashboard = onResumeDashboard
+                )
+            }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            // Overlay Permission Alert
+            AnimatedVisibility(visible = !overlayPermissionGranted) {
+                PermissionAlertCard(
+                    title = "Display Over Other Apps Permission",
+                    subtitle = "Required so the SBS VR view can project over YouTube, games, and any app.",
+                    accentColor = Color(0xFFFF9100),
+                    icon = Icons.Default.Warning,
+                    buttonLabel = "Grant",
+                    testTag = "grant_overlay_permission_button",
+                    onClick = onRequestOverlayPermission
+                )
+            }
 
-        // =========================================================================
-        // CARD 2: SUPER USEFUL GEAR VR TRACKPAD COMMAND CENTER
-        // =========================================================================
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0C1322)),
-            border = BorderStroke(1.5.dp, VrCyanNeon),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                // Header with Hardware / Virtual status
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            // Accessibility Trusted Touch Alert
+            AnimatedVisibility(visible = !accessibilityEnabled) {
+                PermissionAlertCard(
+                    title = "Enable Trusted VR Touch & Trackpad",
+                    subtitle = "Lets the 3D center reticle & Gear VR pad click directly inside external apps.",
+                    accentColor = VrVioletNeon,
+                    icon = Icons.Default.AccessibilityNew,
+                    buttonLabel = "Enable",
+                    testTag = "grant_accessibility_permission_button",
+                    onClick = onRequestAccessibilityPermission
+                )
+            }
+
+            // Master Launch / Stop VR Card
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        width = if (isOverlayActive) 2.dp else 1.dp,
+                        color = if (isOverlayActive) VrGreenNeon else VrCyanNeon.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(20.dp)
+                    ),
+                colors = CardDefaults.cardColors(containerColor = VrCardSurface),
+                shape = RoundedCornerShape(20.dp)
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isOverlayActive) "VR OVERLAY IS RUNNING" else "VR SBS SYSTEM READY",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (isOverlayActive) VrGreenNeon else VrCyanNeon,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isOverlayActive) {
+                                    "Projecting YouTube VR wide theater in dual SBS"
+                                } else {
+                                    "Mirror any app into dual SBS theater lenses"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VrTextSecondary
+                            )
+                        }
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(VrCyanNeon.copy(alpha = 0.18f)),
+                                .clip(CircleShape)
+                                .background(
+                                    if (isOverlayActive) VrGreenNeon.copy(alpha = 0.15f)
+                                    else VrCyanNeon.copy(alpha = 0.15f)
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Gamepad,
+                                imageVector = if (isOverlayActive) Icons.Default.Visibility else Icons.Default.PlayArrow,
                                 contentDescription = null,
-                                tint = VrCyanNeon,
+                                tint = if (isOverlayActive) VrGreenNeon else VrCyanNeon,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "GEAR VR TRACKPAD HUB",
-                                color = VrCyanNeon,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 13.sp,
-                                letterSpacing = 0.8.sp
-                            )
-                            Text(
-                                text = touchpadDeviceName,
-                                color = VrGreenNeon,
-                                fontSize = 11.sp
-                            )
-                        }
                     }
 
-                    Switch(
-                        checked = settings.gearVrTouchpadEnabled,
-                        onCheckedChange = { enabled ->
-                            onUpdateSettings(settings.copy(gearVrTouchpadEnabled = enabled))
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.Black,
-                            checkedTrackColor = VrCyanNeon
-                        )
-                    )
-                }
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // 3 Multi-function Trackpad Modes Selector
-                Text(
-                    text = "SELECT ACTIVE TRACKPAD MODE",
-                    color = VrTextSecondary,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val modeList = listOf(
-                        Triple(VrSettings.TOUCHPAD_MODE_POINTER, "🎯 Aim & Click", VrCyanNeon),
-                        Triple(VrSettings.TOUCHPAD_MODE_SCROLL, "📜 Smooth Scroll", VrVioletNeon),
-                        Triple(VrSettings.TOUCHPAD_MODE_ZOOM_IPD, "🔍 Zoom & Comfort", VrGreenNeon)
-                    )
-                    modeList.forEach { (modeIdx, label, accentColor) ->
-                        val isSelected = settings.touchpadMode == modeIdx
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) accentColor else Color(0xFF1E293B))
-                                .border(
-                                    1.dp,
-                                    if (isSelected) accentColor else Color(0xFF334155),
-                                    RoundedCornerShape(10.dp)
-                                )
-                                .clickable {
-                                    onSetTouchpadMode(modeIdx)
+                    Button(
+                        onClick = {
+                            if (isOverlayActive) {
+                                onStopOverlay()
+                            } else if (!overlayPermissionGranted) {
+                                onRequestOverlayPermission()
+                            } else {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (isSelected) Color.Black else VrTextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Interactive Trackpad Sandbox with real-time feedback
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(105.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF070B12))
-                        .border(
-                            1.dp,
-                            if (settings.isCursorClicking) VrGreenNeon else VrCyanNeon.copy(alpha = 0.6f),
-                            RoundedCornerShape(14.dp)
-                        )
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onTap = {
-                                    onPulseCursorClick()
-                                }
-                            )
-                        }
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                val w = size.width.coerceAtLeast(1).toFloat()
-                                val h = size.height.coerceAtLeast(1).toFloat()
-                                onMoveCursor(dragAmount.x / (w * 0.5f), dragAmount.y / (h * 0.5f))
+                                val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                                mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
                             }
-                        }
-                        .testTag("gear_vr_touchpad_tester"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = if (settings.isCursorClicking) "⚡ CLICK TRIGGERED!" else "✨ TOUCHPAD TEST PAD (DRAG & TAP)",
-                            color = if (settings.isCursorClicking) VrGreenNeon else VrCyanNeon,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 11.5.sp,
-                            letterSpacing = 0.5.sp
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "3D Reticle: (${(settings.cursorX * 100).toInt()}%, ${(settings.cursorY * 100).toInt()}%) • Mode: ${
-                                when (settings.touchpadMode) {
-                                    VrSettings.TOUCHPAD_MODE_POINTER -> "Aim & Click"
-                                    VrSettings.TOUCHPAD_MODE_SCROLL -> "Smooth Scroll"
-                                    VrSettings.TOUCHPAD_MODE_ZOOM_IPD -> "Zoom & Comfort"
-                                    else -> "Pointer"
-                                }
-                            }",
-                            color = VrTextSecondary,
-                            fontSize = 10.5.sp
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Double-tap to recenter • Hold 0.5s to toggle scroll mode",
-                            color = VrVioletNeon,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Quick Recenter 3D Reticle button
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = onRecenterCursor,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF162338)),
-                        border = BorderStroke(1.dp, VrCyanNeon),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("⚡ Recenter 3D Reticle", color = VrCyanNeon, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
-                    }
-
-                    Button(
-                        onClick = onPulseCursorClick,
-                        modifier = Modifier.weight(1f),
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .scale(if (isOverlayActive) pulseScale else 1.0f)
+                            .testTag("start_stop_vr_button"),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (settings.isCursorClicking) VrGreenNeon else Color(0xFF142E20)
+                            containerColor = if (isOverlayActive) VrRedAlert else VrCyanNeon
                         ),
-                        border = BorderStroke(1.dp, VrGreenNeon),
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(16.dp)
                     ) {
-                        Text(
-                            text = "🎯 Tap Click",
-                            color = if (settings.isCursorClicking) Color.Black else VrGreenNeon,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.5.sp
+                        Icon(
+                            imageVector = if (isOverlayActive) Icons.Default.Stop else Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.Black,
+                            modifier = Modifier.size(22.dp)
                         )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Friendly In-Headset Gesture Cheat Sheet
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "💡 IN-HEADSET SHORTCUTS (THUMB ON GEAR VR TOUCHPAD):",
-                            color = Color(0xFFFF9100),
+                            text = if (isOverlayActive) "STOP VR SBS OVERLAY" else "START SBS VR OVERLAY",
+                            color = Color.Black,
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 10.sp,
+                            fontSize = 15.sp,
                             letterSpacing = 0.5.sp
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "• Single Tap: Click / Select at 3D Dot\n• Double Tap: Instantly re-centers 3D Dot to center\n• Hold 0.5s: Swaps between Aim & Scroll mode\n• Flick Left: Navigates Back in any app",
-                            color = VrTextSecondary,
-                            fontSize = 10.5.sp,
-                            lineHeight = 15.sp
-                        )
                     }
-                }
-            }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-        // =========================================================================
-        // SIMPLE MODE VIEW: ESSENTIAL EXPERIENCE & 2 SIMPLE SLIDERS
-        // =========================================================================
-        if (settings.isSimpleUiMode) {
-            // STEP 2: ONE-TAP VIEWING PRESETS (Cinema, Flat, Curved, Gear VR, AR)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "ONE-TAP VIEWING PRESETS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = VrVioletNeon,
-                    letterSpacing = 1.1.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Auto-tunes aspect ratio & curve",
-                    color = VrTextSecondary,
-                    fontSize = 10.sp
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                data class PresetOption(
-                    val key: String,
-                    val title: String,
-                    val description: String,
-                    val aspectLabel: String,
-                    val curveLabel: String,
-                    val extraBadge: String
-                )
-
-                val presetOptions = listOf(
-                    PresetOption(
-                        key = VrSettings.PRESET_CINEMA,
-                        title = "🎬 Cinema (Curved IMAX)",
-                        description = "Subtle IMAX curve with theater aspect ratio. Perfect for movies, YouTube & videos.",
-                        aspectLabel = "1.18x Aspect",
-                        curveLabel = "40% Curve",
-                        extraBadge = "Ambient Glow"
-                    ),
-                    PresetOption(
-                        key = VrSettings.PRESET_FLAT,
-                        title = "📐 Flat (Zero Distortion)",
-                        description = "Completely flat screen without barrel distortion. Razor-sharp for reading, Chrome & Android UI.",
-                        aspectLabel = "1.12x Aspect",
-                        curveLabel = "0% Flat",
-                        extraBadge = "No Warping"
-                    ),
-                    PresetOption(
-                        key = VrSettings.PRESET_CURVED,
-                        title = "🌊 Curved (Ultra-Wide 3D)",
-                        description = "Deep cylindrical panoramic wrap-around field of view with 3D stereo parallax depth.",
-                        aspectLabel = "1.25x Aspect",
-                        curveLabel = "58% Curve",
-                        extraBadge = "3D Stereo"
-                    ),
-                    PresetOption(
-                        key = VrSettings.PRESET_GEAR_VR_S23,
-                        title = "🎮 Gear VR (Galaxy S23+)",
-                        description = "Calibrated specifically for Samsung Galaxy S23+ screen width and Gear VR headset lenses.",
-                        aspectLabel = "1.15x Aspect",
-                        curveLabel = "32% Curve",
-                        extraBadge = "S23+ Tuned"
-                    ),
-                    PresetOption(
-                        key = "AR_MODE",
-                        title = "🌐 AR Passthrough & Hand AI",
-                        description = "See your real room with floating SBS window and hands-free camera gestures.",
-                        aspectLabel = "1.15x Aspect",
-                        curveLabel = "Floating",
-                        extraBadge = "Vision Pro"
-                    )
-                )
-
-                presetOptions.forEach { opt ->
-                    val isSelected = if (opt.key == "AR_MODE") settings.arPassthroughEnabled
-                    else (settings.presetName == opt.key || (opt.key == VrSettings.PRESET_CINEMA && settings.presetName == VrSettings.PRESET_CURVED_CINEMA) || (opt.key == VrSettings.PRESET_FLAT && settings.presetName == VrSettings.PRESET_CINEMA_FLAT) || (opt.key == VrSettings.PRESET_CURVED && settings.presetName == VrSettings.PRESET_CURVED_3D)) && !settings.arPassthroughEnabled
-
-                    Card(
+                    // Interactive Quick Controls Row
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable {
-                                if (opt.key == "AR_MODE") {
-                                    onUpdateSettings(
-                                        settings.copy(
-                                            arPassthroughEnabled = true,
-                                            handTrackingEnabled = true,
-                                            showCameraRadarPip = false
-                                        )
-                                    )
-                                } else {
-                                    onUpdateSettings(settings.copy(arPassthroughEnabled = false))
-                                    onPresetSelected(opt.key)
-                                }
-                            },
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isSelected) Color(0xFF142436) else VrCardSurface
-                        ),
-                        border = BorderStroke(
-                            width = if (isSelected) 1.8.dp else 1.dp,
-                            color = if (isSelected) VrCyanNeon else VrCardBorder
-                        ),
-                        shape = RoundedCornerShape(14.dp)
+                            .background(Color(0xFF0B101B))
+                            .border(1.dp, Color(0xFF26334D), RoundedCornerShape(14.dp))
+                            .padding(12.dp)
                     ) {
-                        Column(
+                        Text(
+                            text = "LIVE OVERLAY INTERACTIVE CONTROLS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VrCyanNeon,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = onTogglePause,
+                                modifier = Modifier.testTag("toggle_pause_button"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (settings.isPaused) VrCyanNeon else Color(0xFF1E293B)
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (settings.isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                    contentDescription = "Play/Pause",
+                                    tint = if (settings.isPaused) Color.Black else VrCyanNeon,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (settings.isPaused) "Resume" else "Pause",
+                                    color = if (settings.isPaused) Color.Black else VrTextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF1E293B))
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "－",
+                                    color = VrTextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { onAdjustScale(-0.05f) }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                                Text(
+                                    text = "${(settings.scale * 100).toInt()}%",
+                                    color = VrCyanNeon,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "＋",
+                                    color = VrTextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { onAdjustScale(+0.05f) }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF1E293B))
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "◀",
+                                    color = VrTextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { onAdjustSplit(-0.01f) }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                                Text(
+                                    text = "IPD ${(settings.ipdOffset * 100).toInt()}",
+                                    color = VrVioletNeon,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "▶",
+                                    color = VrTextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { onAdjustSplit(+0.01f) }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Touch Pass-Through Toggle
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0F172A))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.TouchApp,
+                                contentDescription = null,
+                                tint = if (settings.touchPassThrough) VrGreenNeon else Color(0xFFFF9100),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = if (settings.touchPassThrough) "Touch Pass: Enabled" else "Touch Pass: Off (VR Adjust)",
+                                    color = VrTextPrimary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (settings.touchPassThrough) "Taps pass through to app" else "Pinch & drag adjust VR lens",
+                                    color = VrTextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = settings.touchPassThrough,
+                            onCheckedChange = { onToggleTouchPass() },
+                            modifier = Modifier.testTag("touch_pass_switch"),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.Black,
+                                checkedTrackColor = VrGreenNeon,
+                                uncheckedTrackColor = Color(0xFF334155)
+                            )
+                        )
+                    }
+
+                    if (isOverlayActive) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = onToggleTouchPeek,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp)
+                                .testTag("touch_peek_button"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (settings.isTouchPeekMode) VrCyanNeon else Color(0xFF10281F)
+                            ),
+                            border = BorderStroke(1.dp, VrGreenNeon),
+                            shape = RoundedCornerShape(12.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isSelected) VrCyanNeon else Color(0xFF334155))
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = opt.title,
-                                    color = if (isSelected) VrCyanNeon else VrTextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.5.sp,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (isSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(VrCyanNeon.copy(alpha = 0.2f))
-                                            .border(1.dp, VrCyanNeon, RoundedCornerShape(6.dp))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = "ACTIVE",
-                                            color = VrCyanNeon,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = opt.description,
-                                color = VrTextSecondary,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                                modifier = Modifier.padding(start = 20.dp)
+                            Icon(
+                                imageVector = Icons.Default.TouchApp,
+                                contentDescription = null,
+                                tint = if (settings.isTouchPeekMode) Color.Black else VrGreenNeon,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            // Badges showing aspect ratio, curvature, and features
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 20.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xFF1E293B))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = opt.aspectLabel,
-                                        color = VrCyanNeon,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xFF1E293B))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = opt.curveLabel,
-                                        color = VrVioletNeon,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xFF1E293B))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = opt.extraBadge,
-                                        color = VrGreenNeon,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (settings.isTouchPeekMode) "Tap to Return to VR SBS" else "Touch Screen Now (Peek Mode)",
+                                color = if (settings.isTouchPeekMode) Color.Black else VrGreenNeon,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
                         }
                     }
                 }
@@ -1313,138 +590,13 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // STEP 3: ESSENTIAL TUNING (ONLY 2 FRIENDLY SLIDERS)
+            // YouTube VR Style Viewing Screen Width Control Card
             Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = VrCardSurface),
-                border = BorderStroke(1.dp, VrCardBorder),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "QUICK COMFORT TUNING",
-                        color = VrCyanNeon,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 12.sp,
-                        letterSpacing = 0.8.sp
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Slider 1: Screen Size (Zoom)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "📐 Screen Size",
-                            color = VrTextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.5.sp
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "－",
-                                color = VrCyanNeon,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 16.sp,
-                                modifier = Modifier
-                                    .clickable { onAdjustScale(-0.05f) }
-                                    .padding(horizontal = 6.dp)
-                            )
-                            Text(
-                                text = "${(settings.scale * 100).toInt()}%",
-                                color = VrCyanNeon,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
-                            Text(
-                                text = "＋",
-                                color = VrCyanNeon,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 16.sp,
-                                modifier = Modifier
-                                    .clickable { onAdjustScale(+0.05f) }
-                                    .padding(horizontal = 6.dp)
-                            )
-                        }
-                    }
-                    Slider(
-                        value = settings.scale,
-                        onValueChange = { onUpdateSettings(settings.copy(scale = it)) },
-                        valueRange = 0.80f..1.15f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = VrCyanNeon,
-                            activeTrackColor = VrCyanNeon
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Slider 2: Eye Alignment (Fix Double Vision)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "👁️ Eye Comfort (Fix Double Vision)",
-                            color = VrTextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.5.sp
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "◀",
-                                color = VrVioletNeon,
-                                fontSize = 12.sp,
-                                modifier = Modifier
-                                    .clickable { onAdjustSplit(-0.01f) }
-                                    .padding(horizontal = 6.dp)
-                            )
-                            Text(
-                                text = "${(settings.ipdOffset * 100).toInt()}",
-                                color = VrVioletNeon,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
-                            Text(
-                                text = "▶",
-                                color = VrVioletNeon,
-                                fontSize = 12.sp,
-                                modifier = Modifier
-                                    .clickable { onAdjustSplit(+0.01f) }
-                                    .padding(horizontal = 6.dp)
-                            )
-                        }
-                    }
-                    Slider(
-                        value = settings.ipdOffset,
-                        onValueChange = { onUpdateSettings(settings.copy(ipdOffset = it)) },
-                        valueRange = -0.06f..0.06f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = VrVioletNeon,
-                            activeTrackColor = VrVioletNeon
-                        )
-                    )
-                    Text(
-                        text = "Tip: Slide left or right until the two images merge into one crisp 3D picture.",
-                        color = VrTextSecondary,
-                        fontSize = 10.5.sp
-                    )
-                }
-            }
-        }
-
-        // =========================================================================
-        // PRO EXPERT CONTROLS VIEW (OPTICAL PARAMETERS, SHADERS, HAND AI)
-        // =========================================================================
-        if (!settings.isSimpleUiMode) {
-            // Curved Cinema Screen Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF0C1524)),
-                border = BorderStroke(1.dp, if (settings.cinemaScreenEnabled) VrCyanNeon else VrCardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("screen_width_card"),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0C1728)),
+                border = BorderStroke(1.dp, VrCyanNeon.copy(alpha = 0.4f)),
                 shape = RoundedCornerShape(18.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -1453,56 +605,61 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Visibility, contentDescription = null, tint = VrCyanNeon)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.AspectRatio,
+                                contentDescription = "Viewing Screen Width",
+                                tint = VrCyanNeon,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "CURVED CINEMA SCREEN GEOMETRY",
+                                text = "VIEWING SCREEN WIDTH",
                                 color = VrCyanNeon,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
+                                letterSpacing = 1.sp
                             )
                         }
-                        Switch(
-                            checked = settings.cinemaScreenEnabled,
-                            onCheckedChange = { enabled ->
-                                onUpdateSettings(settings.copy(cinemaScreenEnabled = enabled))
-                            },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = VrCyanNeon)
+                        Text(
+                            text = "${String.format("%.2f", settings.cinemaScreenWidth)} m Wide",
+                            color = VrGreenNeon,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
-
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Applies cylindrical IMAX wrap-around curve to SBS video feed.",
+                        text = "YouTube VR widescreen theater width (16:9 curved cinema default)",
                         color = VrTextSecondary,
                         fontSize = 11.sp
                     )
                     Slider(
-                        value = settings.cinemaCurvature,
-                        onValueChange = { onUpdateSettings(settings.copy(cinemaCurvature = it)) },
-                        valueRange = 0.0f..0.70f,
-                        colors = SliderDefaults.colors(thumbColor = VrCyanNeon, activeTrackColor = VrCyanNeon)
+                        value = settings.cinemaScreenWidth,
+                        onValueChange = { width ->
+                            onUpdateSettings(
+                                settings.copy(
+                                    cinemaScreenWidth = width,
+                                    presetName = VrSettings.PRESET_CUSTOM
+                                )
+                            )
+                        },
+                        valueRange = 1.8f..4.5f,
+                        modifier = Modifier.testTag("home_screen_width_slider"),
+                        colors = SliderDefaults.colors(
+                            thumbColor = VrCyanNeon,
+                            activeTrackColor = VrCyanNeon,
+                            inactiveTrackColor = Color(0xFF1E293B)
+                        )
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // AI Hand Gesture Control Deck & Vision Pro System
-            AiHandGestureControlDeck(
-                settings = settings,
-                onUpdateSettings = onUpdateSettings,
-                onTriggerHandGesture = onTriggerHandGesture,
-                onTriggerGearVrSideButton = onTriggerGearVrSideButton,
-                onTriggerVoiceCommand = onTriggerVoiceCommand
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Full Preset Selector Chips
+            // Quick Preset Selector Chips
             Text(
-                text = "ALL HEADSET PRESETS",
+                text = "SELECT HEADSET PRESET",
                 style = MaterialTheme.typography.labelSmall,
                 color = VrVioletNeon,
                 letterSpacing = 1.1.sp,
@@ -1515,10 +672,10 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val presets = listOf(
-                    VrSettings.PRESET_CINEMA,
-                    VrSettings.PRESET_FLAT,
-                    VrSettings.PRESET_CURVED,
                     VrSettings.PRESET_GEAR_VR_S23,
+                    VrSettings.PRESET_YOUTUBE_VR,
+                    VrSettings.PRESET_CURVED_CINEMA,
+                    VrSettings.PRESET_CINEMA_FLAT,
                     VrSettings.PRESET_CARDBOARD,
                     VrSettings.PRESET_DAYDREAM
                 )
@@ -1528,185 +685,422 @@ fun HomeScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
                             .background(if (isSelected) VrCyanNeon else VrCardSurface)
-                            .border(1.dp, if (isSelected) VrCyanNeon else VrCardBorder, RoundedCornerShape(16.dp))
+                            .border(
+                                1.dp,
+                                if (isSelected) VrCyanNeon else VrCardBorder,
+                                RoundedCornerShape(16.dp)
+                            )
                             .clickable { onPresetSelected(preset) }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
                             text = preset,
                             color = if (isSelected) Color.Black else VrTextPrimary,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            fontSize = 11.5.sp
+                            fontSize = 12.sp
                         )
                     }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-        // Live SBS optical simulation
-        LiveSbsPreview(settings = settings)
+            // Live SBS optical simulation
+            LiveSbsPreview(settings = settings)
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-        // Quick App Launcher into VR (YouTube, Netflix, Chrome)
-        QuickAppLauncher()
+            // 3DoF Head Tracking Control Deck
+            VrHeadTrackingDeck(
+                settings = settings,
+                onUpdateSettings = onUpdateSettings,
+                onRecenter = onRecenterCursor
+            )
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Navigation Action Grid
-        Text(
-            text = "VR TOOLS & GUIDES",
-            style = MaterialTheme.typography.labelSmall,
-            color = VrVioletNeon,
-            letterSpacing = 1.1.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            ActionTile(
-                title = "Calibrate Lenses",
-                subtitle = "Optical targets & IPD",
-                icon = Icons.Default.Adjust,
-                iconColor = VrCyanNeon,
-                modifier = Modifier.weight(1f)
-            ) {
-                onNavigate(ScreenDestination.Calibration)
+            // Pro Controls: Gear VR Touchpad, Side Buttons, Voice, & Saved Snapshot
+            AnimatedVisibility(visible = !settings.isSimpleUiMode) {
+                Column {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    ProGearVrControlsCard(
+                        settings = settings,
+                        touchpadDeviceName = touchpadDeviceName,
+                        onSetTouchpadMode = onSetTouchpadMode,
+                        onMoveCursor = onMoveCursor,
+                        onPulseCursorClick = onPulseCursorClick,
+                        onTriggerGearVrSideButton = onTriggerGearVrSideButton,
+                        onTriggerHandGesture = onTriggerHandGesture,
+                        onTriggerVoiceCommand = onTriggerVoiceCommand,
+                        onSaveConfiguration = onSaveConfiguration,
+                        onRestoreConfiguration = onRestoreConfiguration,
+                        onRestartOnboarding = onRestartOnboarding
+                    )
+                }
             }
 
-            ActionTile(
-                title = "S23+ & Gear VR",
-                subtitle = "School demo & trackpad",
-                icon = Icons.Default.Help,
-                iconColor = VrVioletNeon,
-                modifier = Modifier.weight(1f)
-            ) {
-                onNavigate(ScreenDestination.GearVrGuide)
-            }
-        }
+            Spacer(modifier = Modifier.height(16.dp))
 
-        Spacer(modifier = Modifier.height(10.dp))
+            QuickAppLauncher()
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            ActionTile(
-                title = "VR Web Browser",
-                subtitle = "SBS web cinema & videos",
-                icon = Icons.Default.Language,
-                iconColor = VrGreenNeon,
-                modifier = Modifier.weight(1f)
-            ) {
-                onNavigate(ScreenDestination.VrBrowser)
-            }
+            Spacer(modifier = Modifier.height(16.dp))
 
-            ActionTile(
-                title = "Optics & Shader",
-                subtitle = "Barrel & scale tuning",
-                icon = Icons.Default.Tune,
-                iconColor = Color(0xFFFF9100),
-                modifier = Modifier.weight(1f)
-            ) {
-                onNavigate(ScreenDestination.Settings)
-            }
-        }
+            Text(
+                text = "VR TOOLS & CONFIGURATION",
+                style = MaterialTheme.typography.labelSmall,
+                color = VrVioletNeon,
+                letterSpacing = 1.1.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
 
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Bottom switch to pro or simple
-        if (settings.isSimpleUiMode) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF0F172A))
-                    .border(1.dp, VrCardBorder, RoundedCornerShape(12.dp))
-                    .clickable { onToggleSimpleUiMode(false) }
-                    .padding(14.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "🛠️ Need Barrel Distortion or Custom Shaders? Switch to Pro Controls ➔",
-                    color = VrCyanNeon,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF0F172A))
-                    .border(1.dp, VrCardBorder, RoundedCornerShape(12.dp))
-                    .clickable { onToggleSimpleUiMode(true) }
-                    .padding(14.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "✨ Return to Simple & Friendly Mode ➔",
-                    color = VrGreenNeon,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Made by Shay Tech Footer
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0B111E)),
-            border = BorderStroke(1.dp, VrCyanNeon.copy(alpha = 0.4f)),
-            shape = RoundedCornerShape(16.dp)
-        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ActionTile(
+                    title = "Calibrate Lenses",
+                    subtitle = "Optical targets & IPD",
+                    icon = Icons.Default.Adjust,
+                    iconColor = VrCyanNeon,
+                    modifier = Modifier.weight(1f)
+                ) { onNavigate(ScreenDestination.Calibration) }
+
+                ActionTile(
+                    title = "S23+ & Gear VR",
+                    subtitle = "Hardware setup guide",
+                    icon = Icons.Default.Help,
+                    iconColor = VrVioletNeon,
+                    modifier = Modifier.weight(1f)
+                ) { onNavigate(ScreenDestination.GearVrGuide) }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ActionTile(
+                    title = "VR Web Browser",
+                    subtitle = "SBS web cinema & videos",
+                    icon = Icons.Default.Language,
+                    iconColor = VrGreenNeon,
+                    modifier = Modifier.weight(1f)
+                ) { onNavigate(ScreenDestination.VrBrowser) }
+
+                ActionTile(
+                    title = "Optics & Shader",
+                    subtitle = "Width, barrel & scale",
+                    icon = Icons.Default.Tune,
+                    iconColor = Color(0xFFFF9100),
+                    modifier = Modifier.weight(1f)
+                ) { onNavigate(ScreenDestination.Settings) }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun OnboardingBannerCard(
+    step: Int,
+    overlayGranted: Boolean,
+    accessibilityGranted: Boolean,
+    onNextStep: () -> Unit,
+    onSkipToDashboard: () -> Unit
+) {
+    val titles = listOf(
+        "Step 1: Grant Overlay Permission",
+        "Step 2: Enable Trusted VR Touch",
+        "Step 3: Wide YouTube VR Screen Ready",
+        "Step 4: Launch & Place Phone in Headset"
+    )
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 14.dp)
+            .testTag("onboarding_banner_card"),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1D33)),
+        border = BorderStroke(1.dp, VrCyanNeon.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "⚡ MADE BY SHAY TECH",
-                        color = VrCyanNeon,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 12.sp,
-                        letterSpacing = 1.1.sp
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Spatial VR SBS • Multi-Mode Trackpad • S23+ Suite",
-                        color = VrTextSecondary,
-                        fontSize = 11.sp
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(VrVioletNeon.copy(alpha = 0.18f))
-                        .border(1.dp, VrVioletNeon.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                Text(
+                    text = titles.getOrElse(step) { titles.last() },
+                    color = VrCyanNeon,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+                Text(
+                    text = "${step + 1}/4",
+                    color = VrVioletNeon,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = when {
+                    !overlayGranted -> "Tap Grant below so SBS projection can display over apps."
+                    !accessibilityGranted -> "Enable Trusted Touch so the 3D reticle can tap inside apps."
+                    else -> "Your 3.05m 16:9 wide theater screen is calibrated and ready."
+                },
+                color = VrTextSecondary,
+                fontSize = 11.5.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onNextStep,
+                    colors = ButtonDefaults.buttonColors(containerColor = VrCyanNeon),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        text = "v2.5",
-                        color = VrVioletNeon,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
+                        text = if (step < 3) "Next" else "Finish Setup",
+                        color = Color.Black,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
                     )
+                }
+                OutlinedButton(
+                    onClick = onSkipToDashboard,
+                    border = BorderStroke(1.dp, VrCardBorder),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text("Hide Guide", color = VrTextSecondary, fontSize = 12.sp)
                 }
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(24.dp))
+@Composable
+private fun PermissionAlertCard(
+    title: String,
+    subtitle: String,
+    accentColor: Color,
+    icon: ImageVector,
+    buttonLabel: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1610)),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.7f)),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(26.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = accentColor,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VrTextSecondary,
+                    fontSize = 11.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Button(
+                onClick = onClick,
+                modifier = Modifier.testTag(testTag),
+                colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(buttonLabel, color = Color.Black, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProGearVrControlsCard(
+    settings: VrSettings,
+    touchpadDeviceName: String,
+    onSetTouchpadMode: (Int) -> Unit,
+    onMoveCursor: (Float, Float) -> Unit,
+    onPulseCursorClick: () -> Unit,
+    onTriggerGearVrSideButton: (String) -> Unit,
+    onTriggerHandGesture: (String, String) -> Unit,
+    onTriggerVoiceCommand: (String) -> Unit,
+    onSaveConfiguration: (String) -> Unit,
+    onRestoreConfiguration: () -> Boolean,
+    onRestartOnboarding: () -> Unit
+) {
+    val context = LocalContext.current
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = VrCardSurface),
+        border = BorderStroke(1.dp, VrCardBorder),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "PRO HARDWARE & PROFILE CONTROLS",
+                color = VrVioletNeon,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Input: $touchpadDeviceName",
+                color = VrTextSecondary,
+                fontSize = 11.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Touchpad mode selector
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val modes = listOf(
+                    VrSettings.TOUCHPAD_MODE_POINTER to "Aim & Tap",
+                    VrSettings.TOUCHPAD_MODE_SCROLL to "Scroll",
+                    VrSettings.TOUCHPAD_MODE_ZOOM_IPD to "Zoom/IPD"
+                )
+                modes.forEach { (mode, label) ->
+                    val selected = settings.touchpadMode == mode
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) VrCyanNeon else Color(0xFF121A2B))
+                            .border(1.dp, if (selected) VrCyanNeon else VrCardBorder, RoundedCornerShape(10.dp))
+                            .clickable { onSetTouchpadMode(mode) }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) Color.Black else VrTextPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Side buttons + Click + Voice quick triggers
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    "Click" to { onPulseCursorClick() },
+                    "Vol+" to { onTriggerGearVrSideButton("VOLUME_UP") },
+                    "Vol-" to { onTriggerGearVrSideButton("VOLUME_DOWN") },
+                    "Home" to { onTriggerGearVrSideButton("HOME") },
+                    "Back" to { onTriggerGearVrSideButton("BACK") }
+                ).forEach { (label, action) ->
+                    OutlinedButton(
+                        onClick = action,
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, VrCardBorder),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                    ) {
+                        Text(label, color = VrTextPrimary, fontSize = 10.5.sp)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onTriggerHandGesture("PINCH_TAP", "Pinch Tap") },
+                    modifier = Modifier.weight(1f),
+                    border = BorderStroke(1.dp, VrCardBorder),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Test Pinch Click", color = VrCyanNeon, fontSize = 11.sp)
+                }
+                OutlinedButton(
+                    onClick = { onTriggerVoiceCommand("Wide") },
+                    modifier = Modifier.weight(1f),
+                    border = BorderStroke(1.dp, VrCardBorder),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.Mic, contentDescription = null, tint = VrGreenNeon, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Voice: Wide", color = VrGreenNeon, fontSize = 11.sp)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        onSaveConfiguration("My Calibrated VR Setup")
+                        Toast.makeText(context, "Saved VR calibration profile", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15293D)),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.Save, contentDescription = null, tint = VrCyanNeon, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Save Setup", color = VrCyanNeon, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val restored = onRestoreConfiguration()
+                        val msg = if (restored) "Restored saved VR profile" else "No saved profile yet"
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.weight(1f),
+                    border = BorderStroke(1.dp, VrCardBorder),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = VrTextPrimary, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Restore", color = VrTextPrimary, fontSize = 11.5.sp)
+                }
+                OutlinedButton(
+                    onClick = onRestartOnboarding,
+                    border = BorderStroke(1.dp, VrCardBorder),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text("Guide", color = VrTextSecondary, fontSize = 11.sp)
+                }
+            }
+        }
     }
 }
 

@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.model.HeadPose
 import com.example.model.VrSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,7 +15,11 @@ class VrPreferencesRepository(context: Context) {
     private val _settingsFlow = MutableStateFlow(loadSettings())
     val settingsFlow: StateFlow<VrSettings> = _settingsFlow.asStateFlow()
 
+    private val _headPoseFlow = MutableStateFlow(HeadPose())
+    val headPoseFlow: StateFlow<HeadPose> = _headPoseFlow.asStateFlow()
+
     fun getSettings(): VrSettings = _settingsFlow.value
+    fun getHeadPose(): HeadPose = _headPoseFlow.value
 
     fun updateSettings(newSettings: VrSettings) {
         prefs.edit()
@@ -65,6 +70,10 @@ class VrPreferencesRepository(context: Context) {
             .putInt(KEY_HEAD_TRACKING_MODE, newSettings.headTrackingMode)
             .putBoolean(KEY_HEAD_TRACKING_INVERT_PITCH, newSettings.headTrackingInvertPitch)
             .putBoolean(KEY_HEAD_TRACKING_INVERT_YAW, newSettings.headTrackingInvertYaw)
+            .putFloat(KEY_CINEMA_SCREEN_DISTANCE, newSettings.cinemaScreenDistance)
+            .putFloat(KEY_CINEMA_SCREEN_WIDTH, newSettings.cinemaScreenWidth)
+            .putFloat(KEY_CINEMA_ASPECT_RATIO, newSettings.cinemaAspectRatio)
+            .putInt(KEY_STEREO_INPUT_MODE, newSettings.stereoInputMode)
             .apply()
 
         _settingsFlow.value = newSettings
@@ -268,13 +277,11 @@ class VrPreferencesRepository(context: Context) {
     }
 
     fun recenterCursor() {
+        _headPoseFlow.value = _headPoseFlow.value.copy(yaw = 0f, pitch = 0f, roll = 0f)
         val current = _settingsFlow.value
         _settingsFlow.value = current.copy(
             cursorX = 0.5f,
             cursorY = 0.5f,
-            headYaw = 0f,
-            headPitch = 0f,
-            headRoll = 0f,
             trackpadHudNotice = "⚡ Recenter: 3D Reticle & Head View Centered",
             lastDetectedGesture = "⚡ View & 3D Reticle Re-centered to Center"
         )
@@ -313,13 +320,38 @@ class VrPreferencesRepository(context: Context) {
     }
 
     fun updateHeadOrientation(yaw: Float, pitch: Float, roll: Float, sensorName: String) {
+        val current = _headPoseFlow.value
+        if (current.yaw != yaw || current.pitch != pitch || current.roll != roll || current.sensorName != sensorName) {
+            _headPoseFlow.value = HeadPose(
+                yaw = yaw,
+                pitch = pitch,
+                roll = roll,
+                sensorName = sensorName
+            )
+        }
+    }
+
+    fun setCinemaScreenDistance(distance: Float) {
         val current = _settingsFlow.value
-        _settingsFlow.value = current.copy(
-            headYaw = yaw,
-            headPitch = pitch,
-            headRoll = roll,
-            headTrackingSensorName = sensorName
-        )
+        val clamped = distance.coerceIn(1.0f, 5.0f)
+        updateSettings(current.copy(cinemaScreenDistance = clamped))
+    }
+
+    fun setCinemaScreenWidth(width: Float) {
+        val current = _settingsFlow.value
+        val clamped = width.coerceIn(1.2f, 4.8f)
+        updateSettings(current.copy(cinemaScreenWidth = clamped))
+    }
+
+    fun setCinemaAspectRatio(aspectRatio: Float) {
+        val current = _settingsFlow.value
+        val clamped = aspectRatio.coerceIn(1.0f, 2.5f)
+        updateSettings(current.copy(cinemaAspectRatio = clamped))
+    }
+
+    fun setStereoInputMode(mode: Int) {
+        val current = _settingsFlow.value
+        updateSettings(current.copy(stereoInputMode = mode))
     }
 
     fun setTrackpadHudNotice(notice: String) {
@@ -412,17 +444,29 @@ class VrPreferencesRepository(context: Context) {
             prefs.edit()
                 .putBoolean(KEY_WIDE_TRACKPAD_MIGRATED_V2, true)
                 .putFloat(KEY_SCALE, 0.95f)
-                .putFloat(KEY_ASPECT, 1.15f)
+                .putFloat(KEY_ASPECT, 1.16f)
                 .putInt(KEY_MASK_TYPE, 0)
                 .putBoolean(KEY_SHOW_CAMERA_PIP, false)
                 .putBoolean(KEY_DWELL_CLICK, false)
+                .apply()
+        }
+        val migratedYoutubeVrV3 = prefs.getBoolean(KEY_YOUTUBE_VR_WIDTH_MIGRATED_V3, false)
+        if (!migratedYoutubeVrV3) {
+            val prevWidth = prefs.getFloat(KEY_CINEMA_SCREEN_WIDTH, 2.4f)
+            val prevAspect = prefs.getFloat(KEY_CINEMA_ASPECT_RATIO, 1.5f)
+            prefs.edit()
+                .putBoolean(KEY_YOUTUBE_VR_WIDTH_MIGRATED_V3, true)
+                .putFloat(KEY_CINEMA_SCREEN_WIDTH, prevWidth.coerceAtLeast(3.05f))
+                .putFloat(KEY_CINEMA_ASPECT_RATIO, prevAspect.coerceAtLeast(1.777f))
+                .putFloat(KEY_ASPECT, prefs.getFloat(KEY_ASPECT, 1.16f).coerceAtLeast(1.16f))
+                .putFloat(KEY_CINEMA_CURVATURE, prefs.getFloat(KEY_CINEMA_CURVATURE, 0.38f).coerceAtLeast(0.36f))
                 .apply()
         }
         return VrSettings(
             ipdOffset = prefs.getFloat(KEY_IPD_OFFSET, 0.01f),
             scale = prefs.getFloat(KEY_SCALE, 0.95f).coerceAtLeast(0.88f),
             yOffset = prefs.getFloat(KEY_Y_OFFSET, 0.0f),
-            aspectCorrection = prefs.getFloat(KEY_ASPECT, 1.15f).coerceAtLeast(1.10f),
+            aspectCorrection = prefs.getFloat(KEY_ASPECT, 1.16f).coerceAtLeast(1.10f),
             focalLength = prefs.getFloat(KEY_FOCAL_LENGTH, 42.0f),
             barrelK1 = prefs.getFloat(KEY_BARREL_K1, 0.08f),
             barrelK2 = prefs.getFloat(KEY_BARREL_K2, 0.02f),
@@ -453,7 +497,7 @@ class VrPreferencesRepository(context: Context) {
             volumeButtonsMode = prefs.getInt(KEY_VOLUME_BUTTONS_MODE, 0),
             voiceControlEnabled = prefs.getBoolean(KEY_VOICE_CONTROL_ENABLED, false),
             cinemaScreenEnabled = prefs.getBoolean(KEY_CINEMA_SCREEN_ENABLED, true),
-            cinemaCurvature = prefs.getFloat(KEY_CINEMA_CURVATURE, 0.32f),
+            cinemaCurvature = prefs.getFloat(KEY_CINEMA_CURVATURE, 0.38f),
             cinemaAmbientGlow = prefs.getBoolean(KEY_CINEMA_AMBIENT_GLOW, true),
             presetName = prefs.getString(KEY_PRESET_NAME, VrSettings.PRESET_GEAR_VR_S23) ?: VrSettings.PRESET_GEAR_VR_S23,
             onboardingStep = prefs.getInt(KEY_ONBOARDING_STEP, 0),
@@ -465,18 +509,27 @@ class VrPreferencesRepository(context: Context) {
             headTrackingSmoothing = prefs.getFloat(KEY_HEAD_TRACKING_SMOOTHING, 0.22f),
             headTrackingMode = prefs.getInt(KEY_HEAD_TRACKING_MODE, VrSettings.HEAD_TRACKING_WORLD_LOCKED),
             headTrackingInvertPitch = prefs.getBoolean(KEY_HEAD_TRACKING_INVERT_PITCH, false),
-            headTrackingInvertYaw = prefs.getBoolean(KEY_HEAD_TRACKING_INVERT_YAW, false)
+            headTrackingInvertYaw = prefs.getBoolean(KEY_HEAD_TRACKING_INVERT_YAW, false),
+            cinemaScreenDistance = prefs.getFloat(KEY_CINEMA_SCREEN_DISTANCE, 2.0f),
+            cinemaScreenWidth = prefs.getFloat(KEY_CINEMA_SCREEN_WIDTH, 3.05f),
+            cinemaAspectRatio = prefs.getFloat(KEY_CINEMA_ASPECT_RATIO, 1.777f),
+            stereoInputMode = prefs.getInt(KEY_STEREO_INPUT_MODE, VrSettings.STEREO_INPUT_2D_FALLBACK)
         )
     }
 
     companion object {
         private const val KEY_WIDE_TRACKPAD_MIGRATED_V2 = "wide_trackpad_migrated_v2"
+        private const val KEY_YOUTUBE_VR_WIDTH_MIGRATED_V3 = "youtube_vr_width_migrated_v3"
         private const val KEY_HEAD_TRACKING_ENABLED = "head_tracking_enabled"
         private const val KEY_HEAD_TRACKING_SENSITIVITY = "head_tracking_sensitivity"
         private const val KEY_HEAD_TRACKING_SMOOTHING = "head_tracking_smoothing"
         private const val KEY_HEAD_TRACKING_MODE = "head_tracking_mode"
         private const val KEY_HEAD_TRACKING_INVERT_PITCH = "head_tracking_invert_pitch"
         private const val KEY_HEAD_TRACKING_INVERT_YAW = "head_tracking_invert_yaw"
+        private const val KEY_CINEMA_SCREEN_DISTANCE = "cinema_screen_distance"
+        private const val KEY_CINEMA_SCREEN_WIDTH = "cinema_screen_width"
+        private const val KEY_CINEMA_ASPECT_RATIO = "cinema_aspect_ratio"
+        private const val KEY_STEREO_INPUT_MODE = "stereo_input_mode"
         private const val KEY_IPD_OFFSET = "ipd_offset"
         private const val KEY_SCALE = "scale"
         private const val KEY_Y_OFFSET = "y_offset"

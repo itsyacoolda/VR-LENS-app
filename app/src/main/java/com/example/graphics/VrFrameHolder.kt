@@ -48,6 +48,8 @@ object VrFrameHolder {
 
     private var reusableCaptureBitmap: Bitmap? = null
     private var reusableCanvas: Canvas? = null
+    private val pixelCopyBuffers = arrayOfNulls<Bitmap>(2)
+    private var pixelCopyBufferIndex = 0
 
     /**
      * Captures MainActivity's live Window into a clean ARGB_8888 Bitmap.
@@ -72,7 +74,13 @@ object VrFrameHolder {
             val targetW = (w / 2).coerceIn(360, 720)
             val targetH = (h / 2).coerceIn(480, 1440)
             try {
-                val destBitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                val idx = pixelCopyBufferIndex
+                pixelCopyBufferIndex = 1 - idx
+                var destBitmap = pixelCopyBuffers[idx]
+                if (destBitmap == null || destBitmap.width != targetW || destBitmap.height != targetH || destBitmap.isRecycled) {
+                    destBitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                    pixelCopyBuffers[idx] = destBitmap
+                }
                 isPixelCopyInFlight = true
                 val srcRect = Rect(0, 0, w, h)
                 PixelCopy.request(
@@ -84,7 +92,6 @@ object VrFrameHolder {
                         if (copyResult == PixelCopy.SUCCESS) {
                             updateLatestBitmapInternal(destBitmap)
                         } else {
-                            destBitmap.recycle()
                             captureFromView(rootView)
                         }
                     },

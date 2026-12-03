@@ -41,7 +41,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.VrPreferencesRepository
 import com.example.graphics.VrFrameHolder
+import com.example.model.HeadPose
 import com.example.model.VrSettings
 import com.example.ui.theme.VrCardBorder
 import com.example.ui.theme.VrCardSurface
@@ -57,6 +61,10 @@ fun LiveSbsPreview(
     settings: VrSettings,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val headPose by remember(context) {
+        VrPreferencesRepository.getInstance(context).headPoseFlow
+    }.collectAsStateWithLifecycle()
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -114,7 +122,8 @@ fun LiveSbsPreview(
                     EyeSimulationView(
                         eyeLabel = "LEFT EYE",
                         isLeft = true,
-                        settings = settings
+                        settings = settings,
+                        headPose = headPose
                     )
                 }
 
@@ -139,7 +148,8 @@ fun LiveSbsPreview(
                     EyeSimulationView(
                         eyeLabel = "RIGHT EYE",
                         isLeft = false,
-                        settings = settings
+                        settings = settings,
+                        headPose = headPose
                     )
                 }
             }
@@ -154,8 +164,8 @@ fun LiveSbsPreview(
         ) {
             Text(
                 text = if (settings.headTrackingEnabled) {
-                    val yawDeg = (settings.headYaw * 180f / Math.PI.toFloat()).toInt()
-                    val pitchDeg = (settings.headPitch * 180f / Math.PI.toFloat()).toInt()
+                    val yawDeg = (headPose.yaw * 180f / Math.PI.toFloat()).toInt()
+                    val pitchDeg = (headPose.pitch * 180f / Math.PI.toFloat()).toInt()
                     "🧭 Head Track: ${yawDeg}° / ${pitchDeg}°"
                 } else if (settings.cinemaScreenEnabled) {
                     "🎬 Curved Cinema (${(settings.cinemaCurvature * 100).toInt()}%)"
@@ -193,7 +203,8 @@ fun LiveSbsPreview(
 private fun EyeSimulationView(
     eyeLabel: String,
     isLeft: Boolean,
-    settings: VrSettings
+    settings: VrSettings,
+    headPose: HeadPose
 ) {
     val frameVersion by VrFrameHolder.frameVersionFlow.collectAsState()
     val liveImageBitmap = remember(frameVersion) {
@@ -216,18 +227,26 @@ private fun EyeSimulationView(
         val w = size.width
         val h = size.height
         val headX = if (settings.headTrackingEnabled && settings.headTrackingMode != VrSettings.HEAD_TRACKING_GAZE_AIM) {
-            (settings.headYaw * 30f * settings.headTrackingSensitivity).coerceIn(-w * 0.35f, w * 0.35f)
+            (headPose.yaw * 30f * settings.headTrackingSensitivity).coerceIn(-w * 0.35f, w * 0.35f)
         } else 0f
         val headY = if (settings.headTrackingEnabled && settings.headTrackingMode != VrSettings.HEAD_TRACKING_GAZE_AIM) {
-            (settings.headPitch * 25f * settings.headTrackingSensitivity).coerceIn(-h * 0.3f, h * 0.3f)
+            (headPose.pitch * 25f * settings.headTrackingSensitivity).coerceIn(-h * 0.3f, h * 0.3f)
         } else 0f
         val centerX = w / 2f + ipdShift + headX
         val centerY = h / 2f - (settings.yOffset * 30f) + headY
 
-        // Draw wide widescreen cinema screen in VR space (never tall or narrow)
-        val clampedScale = scale.coerceIn(0.78f, 1.12f)
-        val screenW = (w * 0.94f) * clampedScale
-        val screenH = (screenW * 0.62f).coerceAtMost(h * 0.82f)
+        // Draw wide YouTube VR style widescreen cinema screen in VR space
+        val aspect = (settings.cinemaAspectRatio * settings.aspectCorrection.coerceIn(0.8f, 1.4f)).coerceIn(1.2f, 2.6f)
+        val distFactor = (2.0f / settings.cinemaScreenDistance.coerceIn(1.0f, 5.0f)).coerceIn(0.7f, 1.35f)
+        val widthFactor = (settings.cinemaScreenWidth / 3.05f).coerceIn(0.65f, 1.30f)
+        var screenW = ((w * 0.94f) * scale.coerceIn(0.75f, 1.25f) * distFactor * widthFactor)
+            .coerceAtMost(w * 0.97f)
+        var screenH = screenW / aspect
+        if (screenH > h * 0.85f) {
+            val fitRatio = (h * 0.85f) / screenH
+            screenW *= fitRatio
+            screenH *= fitRatio
+        }
 
         val left = centerX - screenW / 2f
         val top = centerY - screenH / 2f
@@ -279,8 +298,29 @@ private fun EyeSimulationView(
         )
 
         if (liveImageBitmap != null) {
+            val srcOffset = when (settings.stereoInputMode) {
+                VrSettings.STEREO_INPUT_SBS -> {
+                    if (isLeft) IntOffset(0, 0) else IntOffset(liveImageBitmap.width / 2, 0)
+                }
+                VrSettings.STEREO_INPUT_TOP_BOTTOM -> {
+                    if (isLeft) IntOffset(0, 0) else IntOffset(0, liveImageBitmap.height / 2)
+                }
+                else -> IntOffset.Zero
+            }
+            val srcSize = when (settings.stereoInputMode) {
+                VrSettings.STEREO_INPUT_SBS -> {
+                    IntSize(liveImageBitmap.width / 2, liveImageBitmap.height)
+                }
+                VrSettings.STEREO_INPUT_TOP_BOTTOM -> {
+                    IntSize(liveImageBitmap.width, liveImageBitmap.height / 2)
+                }
+                else -> IntSize(liveImageBitmap.width, liveImageBitmap.height)
+            }
+
             drawImage(
                 image = liveImageBitmap,
+                srcOffset = srcOffset,
+                srcSize = srcSize,
                 dstOffset = IntOffset((left + 2f).toInt(), (top + 2f).toInt()),
                 dstSize = IntSize((screenW - 4f).toInt().coerceAtLeast(1), (screenH - 4f).toInt().coerceAtLeast(1)),
                 alpha = appAlpha

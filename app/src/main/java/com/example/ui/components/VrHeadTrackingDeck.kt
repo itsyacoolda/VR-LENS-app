@@ -56,6 +56,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.VrPreferencesRepository
 import com.example.model.VrSettings
 import com.example.ui.theme.VrCardBorder
 import com.example.ui.theme.VrCardSurface
@@ -80,11 +82,16 @@ fun VrHeadTrackingDeck(
     onRecenter: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val headPose by remember(context) {
+        VrPreferencesRepository.getInstance(context).headPoseFlow
+    }.collectAsStateWithLifecycle()
+
     var showAdvancedSettings by remember { mutableStateOf(false) }
 
-    val yawDeg = (settings.headYaw * 180f / PI.toFloat()).toInt()
-    val pitchDeg = (settings.headPitch * 180f / PI.toFloat()).toInt()
-    val rollDeg = (settings.headRoll * 180f / PI.toFloat()).toInt()
+    val yawDeg = (headPose.yaw * 180f / PI.toFloat()).toInt()
+    val pitchDeg = (headPose.pitch * 180f / PI.toFloat()).toInt()
+    val rollDeg = (headPose.roll * 180f / PI.toFloat()).toInt()
 
     Card(
         modifier = modifier
@@ -148,7 +155,7 @@ fun VrHeadTrackingDeck(
                             }
                         }
                         Text(
-                            text = settings.headTrackingSensorName,
+                            text = headPose.sensorName,
                             color = VrTextSecondary,
                             fontSize = 10.5.sp,
                             maxLines = 1
@@ -222,8 +229,8 @@ fun VrHeadTrackingDeck(
                             )
 
                             // Tilted artificial horizon line reflecting Roll & Pitch
-                            val rollRad = settings.headRoll
-                            val pitchOffsetPx = (settings.headPitch * 35.dp.toPx()).coerceIn(-30.dp.toPx(), 30.dp.toPx())
+                            val rollRad = headPose.roll
+                            val pitchOffsetPx = (headPose.pitch * 35.dp.toPx()).coerceIn(-30.dp.toPx(), 30.dp.toPx())
                             val horizonLen = 35.dp.toPx()
                             val cosR = cos(rollRad)
                             val sinR = sin(rollRad)
@@ -241,8 +248,8 @@ fun VrHeadTrackingDeck(
                             )
 
                             // Head Gaze Indicator Dot reflecting Yaw & Pitch
-                            val gazeX = (cx + settings.headYaw * 45.dp.toPx()).coerceIn(cx - 40.dp.toPx(), cx + 40.dp.toPx())
-                            val gazeY = (cy - settings.headPitch * 35.dp.toPx()).coerceIn(cy - 30.dp.toPx(), cy + 30.dp.toPx())
+                            val gazeX = (cx + headPose.yaw * 45.dp.toPx()).coerceIn(cx - 40.dp.toPx(), cx + 40.dp.toPx())
+                            val gazeY = (cy - headPose.pitch * 35.dp.toPx()).coerceIn(cy - 30.dp.toPx(), cy + 30.dp.toPx())
 
                             drawCircle(
                                 color = VrCyanNeon,

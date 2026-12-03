@@ -117,20 +117,29 @@ class VrSbsRenderer(
         uniform int uCinemaMode;
         uniform float uCinemaCurvature;
         uniform int uCinemaAmbientGlow;
+        uniform float uCinemaDistance;
+        uniform float uCinemaWidth;
+        uniform float uCinemaAspect;
+        uniform int uStereoInputMode;
         uniform float uEyeSign;
         uniform float uEyeAspect;
         uniform int uHeadTrackingEnabled;
         uniform int uHeadTrackingMode;
+        uniform mat4 uHeadMatrix;
         uniform float uHeadYaw;
         uniform float uHeadPitch;
         uniform float uHeadRoll;
 
         vec4 sampleAppColor(vec2 coord) {
             vec2 c = clamp(coord, 0.0, 1.0);
-            if (uHasBitmapTex == 1) {
+            if (uHasAppOesTex == 1) {
+                // sTexture is direct 60fps hardware OES from VirtualDisplay via SurfaceTexture
+                // uSTMatrix transforms standard bottom-up GL coords, so (c.x, 1.0 - c.y) maps top-down screen to buffer
+                vec2 stCoord = (uSTMatrix * vec4(c.x, 1.0 - c.y, 0.0, 1.0)).xy;
+                return texture2D(sTexture, clamp(stCoord, 0.0, 1.0));
+            } else if (uHasBitmapTex == 1) {
+                // uAppBitmapTex is uploaded from Bitmap with row 0 at V=0 (top of screen)
                 return texture2D(uAppBitmapTex, c);
-            } else if (uHasAppOesTex == 1) {
-                return texture2D(sTexture, vec2(c.x, 1.0 - c.y));
             } else {
                 // Fallback spatial grid canvas while waiting for first frame
                 vec2 g = fract(c * 12.0);
@@ -139,111 +148,116 @@ class VrSbsRenderer(
             }
         }
 
-        void main() {
-            // Anti-feedback signature block at left-edge vertical center (safe from nav/status bars & rounded corners)
-            if (vRawUv.x < 0.025 && abs(vRawUv.y - 0.5) < 0.025) {
-                gl_FragColor = vec4(0.051, 0.949, 0.741, 1.0);
-                return;
+        vec2 getStereoCoord(vec2 uv) {
+            vec2 sc = uv;
+            if (uStereoInputMode == 1) {
+                // Side-by-Side (SBS) half-width stereo input source
+                if (uEyeSign < 0.0) {
+                    sc.x = uv.x * 0.5;
+                } else {
+                    sc.x = 0.5 + uv.x * 0.5;
+                }
+            } else if (uStereoInputMode == 2) {
+                // Top-Bottom (Over-Under) half-height stereo input source
+                if (uEyeSign < 0.0) {
+                    sc.y = uv.y * 0.5;
+                } else {
+                    sc.y = 0.5 + uv.y * 0.5;
+                }
             }
+            return sc;
+        }
 
-            // Normalized eye coordinate where (0,0) is Top-Left and (1,1) is Bottom-Right
-            vec2 baseUv = vec2(vRawUv.x, 1.0 - vRawUv.y);
-            vec2 rawCentered = (baseUv - 0.5) * 2.0;
+        void main() {
+            // Normalized centered physical eye coordinates (-1.0 to +1.0)
+            // vRawUv: x in [0,1] left to right, y in [0,1] bottom to top
+            vec2 rawCentered = (vRawUv - 0.5) * 2.0;
 
-            // Normalize vertical coordinate by eye viewport aspect ratio (eyeWidth / viewportHeight)
-            // so the screen in each eye is ALWAYS wide (widescreen theater aspect) and NEVER a tall/narrow rectangle
-            float safeEyeAspect = clamp(uEyeAspect, 0.18, 2.5);
-            float verticalAspectScale = (safeEyeAspect < 0.88)
-                ? (1.0 / (safeEyeAspect * 0.78))
-                : 1.16;
-            vec2 aspectCentered = vec2(rawCentered.x, rawCentered.y * verticalAspectScale);
+            // Optical aspect ratio of eye viewport (eyeWidth / viewportHeight)
+            float eyeAspect = clamp(uEyeAspect, 0.20, 3.0);
+            // Isotropic physical eye coordinate (equal metric scale along X and Y)
+            vec2 eyeCoord = vec2(rawCentered.x, rawCentered.y / eyeAspect);
 
-            // Lens Masking check (aspect-corrected so lens is never a tall skinny oval)
+            // Lens Masking check
             float lensMaskFactor = 1.0;
             if (uMaskType == 1) {
-                vec2 maskCoord = vec2(rawCentered.x * 0.90, aspectCentered.y * 0.78);
-                float dist = length(maskCoord);
-                if (dist > 0.98) {
+                float lensDist = length(eyeCoord);
+                if (lensDist > 1.0) {
                     gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
                     return;
-                } else if (dist > 0.86) {
-                    lensMaskFactor = smoothstep(0.98, 0.86, dist);
+                } else if (lensDist > 0.88) {
+                    lensMaskFactor = smoothstep(1.0, 0.88, lensDist);
                 }
             }
 
             // Optical scale normalized by lens focal length (42mm reference)
             float focalScale = 42.0 / max(uFocalLength, 20.0);
 
-            // Calculate AR Rear Camera Passthrough UV
-            vec2 camCentered = rawCentered * focalScale * 0.92;
-            float camR2 = dot(camCentered, camCentered);
-            float camDist = 1.0 + (uBarrelK1 * 0.5 * camR2);
-            vec2 camUv = ((rawCentered * camDist) * 0.5) + 0.5;
-
+            // Calculate AR Rear Camera Passthrough UV only when AR Passthrough is active
             vec4 arCameraColor = vec4(0.05, 0.12, 0.16, 1.0);
             if (uArPassthrough == 1 && uHasCameraTex == 1) {
+                vec2 camCentered = rawCentered * focalScale * 0.92;
+                float camR2 = dot(camCentered, camCentered);
+                float camDist = 1.0 + (uBarrelK1 * 0.5 * camR2);
+                vec2 camUv = ((rawCentered * camDist) * 0.5) + 0.5;
                 arCameraColor = texture2D(sCameraTexture, clamp(camUv, 0.0, 1.0));
             }
 
-            // Wide App Window coordinates: fills full horizontal eye width, compact widescreen vertical height
-            float horizWidthFactor = clamp(uScale * max(uAspectCorrection, 1.12), 0.72, 1.35);
-            float vertHeightFactor = clamp(uScale, 0.65, 1.25);
-
-            // 3DoF Head Tracking orientation transformation
-            vec2 trackedAspect = aspectCentered;
-            if (uHeadTrackingEnabled == 1) {
-                float cosR = cos(uHeadRoll);
-                float sinR = sin(uHeadRoll);
-                trackedAspect = vec2(
-                    aspectCentered.x * cosR - aspectCentered.y * sinR,
-                    aspectCentered.x * sinR + aspectCentered.y * cosR
-                );
-            }
-
-            float headX = 0.0;
-            float headY = 0.0;
-            if (uHeadTrackingEnabled == 1 && uHeadTrackingMode != 1) {
-                // In World-Locked Screen (0) or Panoramic Cinema Canvas (2), offset viewport position by head Yaw & Pitch
-                headX = uHeadYaw * 1.30;
-                headY = uHeadPitch * 1.20;
-            }
-
-            vec2 centered;
-            centered.x = (trackedAspect.x - uIpdOffset + headX) / horizWidthFactor;
-            centered.y = (trackedAspect.y - uYOffset + headY) / vertHeightFactor;
-
-            vec2 distCoord = centered * focalScale * 0.65;
-            float r2 = dot(distCoord, distCoord);
+            // Brown-Conrady Polynomial Lens Distortion Correction
+            float r2 = dot(eyeCoord, eyeCoord);
             float r4 = r2 * r2;
             float r6 = r4 * r2;
-
-            // Brown-Conrady Polynomial Lens Distortion Correction
             float distFactor = 1.0;
             if (uBarrelK1 > 0.0001 || uBarrelK2 > 0.0001 || uBarrelK3 > 0.0001) {
                 distFactor = 1.0 + (uBarrelK1 * 0.55 * r2) + (uBarrelK2 * 0.55 * r4) + (uBarrelK3 * 0.55 * r6);
             }
+            vec2 undistortedLens = eyeCoord * distFactor;
 
-            vec2 warped = centered * distFactor;
+            // Half-FOV angular factor normalized with zoom scale
+            float fovScale = (0.80 / clamp(uScale, 0.5, 1.4)) * focalScale;
+            // Primary eye ray in headset coordinate system (pointing along -Z)
+            vec3 rayEye = normalize(vec3(undistortedLens.x * fovScale, undistortedLens.y * fovScale, -1.0));
 
-            // Curved Cinema Screen Display Mode: Concave cylindrical theater projection + 3D depth arc
-            // Keeps full horizontal width without pinching the sides inward
-            if (uCinemaMode == 1 && uCinemaCurvature > 0.005) {
-                float curve = clamp(uCinemaCurvature, 0.0, 0.85);
-                float cx = warped.x;
-                float cy = warped.y;
-                float horizArc = cx * cx;
-                // Center of concave cinema screen recedes in 3D perspective; left/right wings wrap closer
-                float perspectiveDepth = 1.0 + (curve * 0.22 * (1.0 - horizArc));
-                warped.y = cy * perspectiveDepth;
-                // Stereoscopic 3D concave parallax per eye (preserves full wide horizontal span)
-                warped.x = cx + (uEyeSign * curve * 0.014 * (horizArc - 0.35));
+            // 3DoF Rotational Head Tracking (Singularity-Free Quaternion Rotation Matrix)
+            vec3 rayWorld = rayEye;
+            if (uHeadTrackingEnabled == 1 && uHeadTrackingMode != 1) {
+                rayWorld = normalize((uHeadMatrix * vec4(rayEye, 0.0)).xyz);
             }
 
-            vec2 sampleCoord = (warped * 0.5) + 0.5;
+            // Stereoscopic Eye Position in World Space (in meters)
+            float eyeSep = 0.064 + (uIpdOffset * 0.10);
+            vec3 eyePos = vec3(uEyeSign * eyeSep * 0.5, uYOffset * 0.5, 0.0);
 
-            bool isOutsideAppWindow = (sampleCoord.x < 0.0 || sampleCoord.x > 1.0 || sampleCoord.y < 0.0 || sampleCoord.y > 1.0);
+            // Virtual Cinema Screen dimensions in World Space (in meters)
+            float screenDist = max(uCinemaDistance, 0.8);
+            float screenWidth = max(uCinemaWidth, 0.8);
+            // Default 1.777 (16:9 YouTube VR widescreen), modulated by user aspect correction
+            float screenAspect = max(uCinemaAspect * clamp(uAspectCorrection, 0.75, 1.55), 1.0);
+            float screenHeight = screenWidth / screenAspect;
 
-            if (isOutsideAppWindow) {
+            // Intersect ray with virtual cinema plane at Z = -screenDist
+            float t = (-screenDist - eyePos.z) / rayWorld.z;
+            bool pointsAtScreen = (rayWorld.z < -0.001 && t > 0.0);
+
+            vec3 hitPos = eyePos + rayWorld * max(t, 0.0);
+
+            // Curved Cinema Screen Display Mode (Concave cylindrical theater projection)
+            float screenX = hitPos.x;
+            float screenY = hitPos.y;
+            if (uCinemaMode == 1 && uCinemaCurvature > 0.005) {
+                float curve = clamp(uCinemaCurvature, 0.0, 0.85);
+                float theta = atan(hitPos.x, screenDist);
+                screenX = screenDist * theta * (1.0 + curve * 0.12);
+                float depthArc = cos(theta);
+                screenY = hitPos.y / max(depthArc, 0.45);
+            }
+
+            // Normalized Virtual Cinema Screen coordinates: (0,0) = top-left, (1,1) = bottom-right
+            vec2 screenUv = vec2(screenX / screenWidth + 0.5, 0.5 - screenY / screenHeight);
+
+            bool isOnScreen = pointsAtScreen && (screenUv.x >= 0.0 && screenUv.x <= 1.0 && screenUv.y >= 0.0 && screenUv.y <= 1.0);
+
+            if (!isOnScreen) {
                 if (uArPassthrough == 1) {
                     vec4 bg = arCameraColor;
                     bg.rgb *= (uBrightness * lensMaskFactor);
@@ -258,13 +272,13 @@ class VrSbsRenderer(
                     }
                 }
                 // Dynamic Theater Ambilight Glow around the Curved Cinema Screen
-                if (uCinemaMode == 1 && uCinemaAmbientGlow == 1) {
-                    float dxOut = max(0.0, max(-sampleCoord.x, sampleCoord.x - 1.0));
-                    float dyOut = max(0.0, max(-sampleCoord.y, sampleCoord.y - 1.0));
+                if (uCinemaMode == 1 && uCinemaAmbientGlow == 1 && pointsAtScreen) {
+                    float dxOut = max(0.0, max(-screenUv.x, screenUv.x - 1.0));
+                    float dyOut = max(0.0, max(-screenUv.y, screenUv.y - 1.0));
                     float outDist = length(vec2(dxOut, dyOut));
                     if (outDist < 0.16) {
                         float glowFalloff = smoothstep(0.16, 0.0, outDist);
-                        vec4 edgeSample = sampleAppColor(clamp(sampleCoord, 0.02, 0.98));
+                        vec4 edgeSample = sampleAppColor(getStereoCoord(clamp(screenUv, 0.02, 0.98)));
                         vec3 theaterTint = mix(edgeSample.rgb, vec3(0.05, 0.55, 0.85), 0.35);
                         vec3 glowRgb = theaterTint * (glowFalloff * glowFalloff * 0.45 * uBrightness * lensMaskFactor);
                         gl_FragColor = vec4(glowRgb, 1.0);
@@ -275,13 +289,17 @@ class VrSbsRenderer(
                 return;
             }
 
+            // Obtain stereo source coordinate
+            vec2 sampleCoord = getStereoCoord(screenUv);
+
             vec4 color;
             if (uChromaticAberration == 1) {
-                vec2 sampleCoordR = ((warped * 0.995) * 0.5) + 0.5;
-                vec2 sampleCoordB = ((warped * 1.005) * 0.5) + 0.5;
-                float rCh = sampleAppColor(sampleCoordR).r;
+                vec2 deltaUv = screenUv - vec2(0.5, 0.5);
+                vec2 uvR = getStereoCoord(vec2(0.5, 0.5) + deltaUv * 0.995);
+                vec2 uvB = getStereoCoord(vec2(0.5, 0.5) + deltaUv * 1.005);
+                float rCh = sampleAppColor(uvR).r;
                 float gCh = sampleAppColor(sampleCoord).g;
-                float bCh = sampleAppColor(sampleCoordB).b;
+                float bCh = sampleAppColor(uvB).b;
                 color = vec4(rCh, gCh, bCh, 1.0);
             } else {
                 color = sampleAppColor(sampleCoord);
@@ -289,14 +307,14 @@ class VrSbsRenderer(
 
             // Subtle cylindrical theater surface shading in Curved Cinema Mode
             if (uCinemaMode == 1 && uCinemaCurvature > 0.005) {
-                float cxNorm = (sampleCoord.x - 0.5) * 2.0;
+                float cxNorm = (screenUv.x - 0.5) * 2.0;
                 float sheen = 1.0 + (uCinemaCurvature * 0.06 * (1.0 - cxNorm * cxNorm));
                 color.rgb *= sheen;
             }
 
             // Subtle glowing cyan spatial window border around the app inside each VR lens
-            float borderDistX = min(sampleCoord.x, 1.0 - sampleCoord.x);
-            float borderDistY = min(sampleCoord.y, 1.0 - sampleCoord.y);
+            float borderDistX = min(screenUv.x, 1.0 - screenUv.x);
+            float borderDistY = min(screenUv.y, 1.0 - screenUv.y);
             float minBorder = min(borderDistX, borderDistY);
             if (minBorder < 0.008) {
                 color.rgb = mix(color.rgb, vec3(0.0, 0.90, 1.0), 0.65);
@@ -311,10 +329,10 @@ class VrSbsRenderer(
 
             // Alignment grid & crosshairs for calibration
             if (uShowGrid == 1) {
-                if (abs(sampleCoord.x - 0.5) < 0.003 || abs(sampleCoord.y - 0.5) < 0.003) {
+                if (abs(screenUv.x - 0.5) < 0.003 || abs(screenUv.y - 0.5) < 0.003) {
                     color = mix(color, vec4(0.0, 1.0, 0.8, 1.0), 0.85);
                 }
-                vec2 grid = fract(sampleCoord * 8.0);
+                vec2 grid = fract(screenUv * 8.0);
                 if (grid.x < 0.03 || grid.y < 0.03) {
                     color = mix(color, vec4(0.2, 0.6, 0.9, 1.0), 0.45);
                 }
@@ -322,7 +340,7 @@ class VrSbsRenderer(
 
             // Stereoscopic 3D VR Cursor Reticle + Trackpad Click Ripple Effect
             if (uShowCursor == 1) {
-                vec2 cursorDelta = sampleCoord - vec2(uCursorX, uCursorY);
+                vec2 cursorDelta = screenUv - vec2(uCursorX, uCursorY);
                 cursorDelta.x *= 1.15;
                 float cursorDist = length(cursorDelta);
                 float outerRadius = (uCursorClicking == 1) ? 0.032 : 0.020;
@@ -350,8 +368,8 @@ class VrSbsRenderer(
 
             // Soft cinema vignette if maskType == 2
             if (uMaskType == 2) {
-                float edgeX = smoothstep(0.0, 0.04, sampleCoord.x) * smoothstep(1.0, 0.96, sampleCoord.x);
-                float edgeY = smoothstep(0.0, 0.04, sampleCoord.y) * smoothstep(1.0, 0.96, sampleCoord.y);
+                float edgeX = smoothstep(0.0, 0.04, screenUv.x) * smoothstep(1.0, 0.96, screenUv.x);
+                float edgeY = smoothstep(0.0, 0.04, screenUv.y) * smoothstep(1.0, 0.96, screenUv.y);
                 color.rgb *= (edgeX * edgeY);
             }
 
@@ -394,13 +412,22 @@ class VrSbsRenderer(
     private var uCinemaModeHandle = 0
     private var uCinemaCurvatureHandle = 0
     private var uCinemaAmbientGlowHandle = 0
+    private var uCinemaDistanceHandle = 0
+    private var uCinemaWidthHandle = 0
+    private var uCinemaAspectHandle = 0
+    private var uStereoInputModeHandle = 0
     private var uEyeSignHandle = 0
     private var uEyeAspectHandle = 0
     private var uHeadTrackingEnabledHandle = 0
     private var uHeadTrackingModeHandle = 0
+    private var uHeadMatrixHandle = 0
     private var uHeadYawHandle = 0
     private var uHeadPitchHandle = 0
     private var uHeadRollHandle = 0
+
+    private val headPoseLock = Any()
+    private val headMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
+    private val renderHeadMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
 
     @Volatile
     var headYaw: Float = 0f
@@ -409,13 +436,23 @@ class VrSbsRenderer(
     @Volatile
     var headRoll: Float = 0f
 
-    fun updateHeadPose(yaw: Float, pitch: Float, roll: Float) {
-        headYaw = yaw
-        headPitch = pitch
-        headRoll = roll
+    fun updateHeadPose(yaw: Float, pitch: Float, roll: Float, matrix: FloatArray? = null) {
+        synchronized(headPoseLock) {
+            headYaw = yaw
+            headPitch = pitch
+            headRoll = roll
+            if (matrix != null && matrix.size >= 16) {
+                System.arraycopy(matrix, 0, headMatrix, 0, 16)
+            } else {
+                Matrix.setIdentityM(headMatrix, 0)
+            }
+        }
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+        GLES20.glDisable(GLES20.GL_BLEND)
         program = createProgram(vertexShaderSource, fragmentShaderSource)
         if (program == 0) {
             Log.e(tag, "Failed to create OpenGL ES program")
@@ -455,10 +492,15 @@ class VrSbsRenderer(
         uCinemaModeHandle = GLES20.glGetUniformLocation(program, "uCinemaMode")
         uCinemaCurvatureHandle = GLES20.glGetUniformLocation(program, "uCinemaCurvature")
         uCinemaAmbientGlowHandle = GLES20.glGetUniformLocation(program, "uCinemaAmbientGlow")
+        uCinemaDistanceHandle = GLES20.glGetUniformLocation(program, "uCinemaDistance")
+        uCinemaWidthHandle = GLES20.glGetUniformLocation(program, "uCinemaWidth")
+        uCinemaAspectHandle = GLES20.glGetUniformLocation(program, "uCinemaAspect")
+        uStereoInputModeHandle = GLES20.glGetUniformLocation(program, "uStereoInputMode")
         uEyeSignHandle = GLES20.glGetUniformLocation(program, "uEyeSign")
         uEyeAspectHandle = GLES20.glGetUniformLocation(program, "uEyeAspect")
         uHeadTrackingEnabledHandle = GLES20.glGetUniformLocation(program, "uHeadTrackingEnabled")
         uHeadTrackingModeHandle = GLES20.glGetUniformLocation(program, "uHeadTrackingMode")
+        uHeadMatrixHandle = GLES20.glGetUniformLocation(program, "uHeadMatrix")
         uHeadYawHandle = GLES20.glGetUniformLocation(program, "uHeadYaw")
         uHeadPitchHandle = GLES20.glGetUniformLocation(program, "uHeadPitch")
         uHeadRollHandle = GLES20.glGetUniformLocation(program, "uHeadRoll")
@@ -545,10 +587,11 @@ class VrSbsRenderer(
             }
         }
 
-        // Upload latest clean Bitmap frame from VrFrameHolder if updated
+        // Upload latest clean Bitmap frame from VrFrameHolder as fallback if hardware OES stream is not active
         val currentHolderVersion = VrFrameHolder.frameVersion
         val latestBmp = VrFrameHolder.latestBitmap
-        if (!currentSettings.isPaused &&
+        if (!hasValidAppOesFrame &&
+            !currentSettings.isPaused &&
             latestBmp != null &&
             !latestBmp.isRecycled &&
             currentHolderVersion != uploadedBitmapVersion
@@ -619,9 +662,19 @@ class VrSbsRenderer(
         GLES20.glUniform1i(uIsPausedHandle, if (currentSettings.isPaused) 1 else 0)
         GLES20.glUniform1i(uChromaticAberrationHandle, if (currentSettings.chromaticAberration) 1 else 0)
         val headEnabled = currentSettings.headTrackingEnabled
-        val effectiveYaw = if (headYaw != 0f) headYaw else currentSettings.headYaw
-        val effectivePitch = if (headPitch != 0f) headPitch else currentSettings.headPitch
-        val effectiveRoll = if (headRoll != 0f) headRoll else currentSettings.headRoll
+        val effectiveYaw: Float
+        val effectivePitch: Float
+        val effectiveRoll: Float
+        synchronized(headPoseLock) {
+            effectiveYaw = headYaw
+            effectivePitch = headPitch
+            effectiveRoll = headRoll
+            if (headEnabled) {
+                System.arraycopy(headMatrix, 0, renderHeadMatrix, 0, 16)
+            } else {
+                Matrix.setIdentityM(renderHeadMatrix, 0)
+            }
+        }
 
         val isGazeAimMode = headEnabled && currentSettings.headTrackingMode == VrSettings.HEAD_TRACKING_GAZE_AIM
         val finalCursorX = if (isGazeAimMode) {
@@ -652,10 +705,15 @@ class VrSbsRenderer(
         GLES20.glUniform1i(uCinemaModeHandle, if (currentSettings.cinemaScreenEnabled) 1 else 0)
         GLES20.glUniform1f(uCinemaCurvatureHandle, currentSettings.cinemaCurvature)
         GLES20.glUniform1i(uCinemaAmbientGlowHandle, if (currentSettings.cinemaAmbientGlow) 1 else 0)
+        GLES20.glUniform1f(uCinemaDistanceHandle, currentSettings.cinemaScreenDistance)
+        GLES20.glUniform1f(uCinemaWidthHandle, currentSettings.cinemaScreenWidth)
+        GLES20.glUniform1f(uCinemaAspectHandle, currentSettings.cinemaAspectRatio)
+        GLES20.glUniform1i(uStereoInputModeHandle, currentSettings.stereoInputMode)
 
         // Head tracking 3DoF uniforms
         GLES20.glUniform1i(uHeadTrackingEnabledHandle, if (headEnabled) 1 else 0)
         GLES20.glUniform1i(uHeadTrackingModeHandle, currentSettings.headTrackingMode)
+        GLES20.glUniformMatrix4fv(uHeadMatrixHandle, 1, false, renderHeadMatrix, 0)
         GLES20.glUniform1f(uHeadYawHandle, effectiveYaw)
         GLES20.glUniform1f(uHeadPitchHandle, effectivePitch)
         GLES20.glUniform1f(uHeadRollHandle, effectiveRoll)

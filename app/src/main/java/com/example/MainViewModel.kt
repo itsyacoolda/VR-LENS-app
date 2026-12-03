@@ -11,6 +11,7 @@ import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.VrPreferencesRepository
+import com.example.model.HeadPose
 import com.example.model.VrSettings
 import com.example.service.GearVrTouchpadDriver
 import com.example.service.VrAccessibilityService
@@ -37,6 +38,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val prefsRepo = VrPreferencesRepository.getInstance(application)
 
     val settings: StateFlow<VrSettings> = prefsRepo.settingsFlow
+
+    val headPose: StateFlow<HeadPose> = prefsRepo.headPoseFlow
 
     val isOverlayActive: StateFlow<Boolean> = VrOverlayService.isOverlayRunning
 
@@ -74,10 +77,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Observe settings to sync Voice Control
+        // Observe settings to sync Voice Control only when voiceControlEnabled changes
         viewModelScope.launch {
+            var lastVoiceEnabled: Boolean? = null
             prefsRepo.settingsFlow.collect { current ->
-                voiceControlManager.updateFromSettings()
+                if (lastVoiceEnabled != current.voiceControlEnabled) {
+                    lastVoiceEnabled = current.voiceControlEnabled
+                    voiceControlManager.updateFromSettings()
+                }
                 if (current.dwellProgress > 0f) {
                     prefsRepo.setDwellProgress(0f)
                 }

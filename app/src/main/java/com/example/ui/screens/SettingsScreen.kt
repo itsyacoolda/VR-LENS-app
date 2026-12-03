@@ -47,13 +47,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.VrPreferencesRepository
 import com.example.model.VrSettings
 import com.example.ui.components.LiveSbsPreview
 import com.example.ui.theme.VrCardBorder
@@ -76,6 +81,7 @@ fun SettingsScreen(
 ) {
     val presets = listOf(
         VrSettings.PRESET_GEAR_VR_S23,
+        VrSettings.PRESET_YOUTUBE_VR,
         VrSettings.PRESET_CURVED_CINEMA,
         VrSettings.PRESET_CARDBOARD,
         VrSettings.PRESET_DAYDREAM,
@@ -232,6 +238,136 @@ fun SettingsScreen(
                     }
                 )
 
+                Spacer(modifier = Modifier.height(6.dp))
+
+                SliderItem(
+                    label = "Virtual Screen Distance",
+                    valueText = String.format("%.1f m", settings.cinemaScreenDistance),
+                    value = settings.cinemaScreenDistance,
+                    range = 1.0f..4.5f,
+                    onValueChange = {
+                        onSettingsChanged(
+                            settings.copy(
+                                cinemaScreenDistance = it,
+                                presetName = VrSettings.PRESET_CUSTOM
+                            )
+                        )
+                    }
+                )
+
+                SliderItem(
+                    label = "Virtual Screen Width (YouTube VR = 3.1m+)",
+                    valueText = String.format("%.2f m", settings.cinemaScreenWidth),
+                    value = settings.cinemaScreenWidth,
+                    range = 1.2f..4.8f,
+                    onValueChange = {
+                        onSettingsChanged(
+                            settings.copy(
+                                cinemaScreenWidth = it,
+                                presetName = VrSettings.PRESET_CUSTOM
+                            )
+                        )
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Screen Aspect Ratio Selection (16:9 YouTube VR default)
+                Text(
+                    text = "Screen Aspect Ratio",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = VrTextPrimary,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "16:9 YouTube VR wide theater screen is active by default",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VrTextSecondary,
+                    fontSize = 11.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val aspectRatios = listOf(
+                        Pair(1.777f, "16:9 YouTube VR"),
+                        Pair(1.85f, "1.85:1 Wide"),
+                        Pair(2.15f, "21:9 Cinema"),
+                        Pair(1.5f, "3:2 Standard")
+                    )
+                    aspectRatios.forEach { (ratio, label) ->
+                        val isSelected = kotlin.math.abs(settings.cinemaAspectRatio - ratio) < 0.04f
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) VrCyanNeon else Color(0xFF131D31))
+                                .border(1.dp, if (isSelected) VrCyanNeon else Color(0xFF26334D), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onSettingsChanged(settings.copy(cinemaAspectRatio = ratio, presetName = VrSettings.PRESET_CUSTOM))
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (isSelected) Color.Black else VrTextPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Stereo Input Mode selector
+                Text(
+                    text = "Stereo Input Mode (Game / Video)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = VrTextPrimary,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "2D Screen Capture fallback (default) or split input if supported",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VrTextSecondary,
+                    fontSize = 11.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val stereoModes = listOf(
+                        Pair(VrSettings.STEREO_INPUT_2D_FALLBACK, "📺 2D Capture"),
+                        Pair(VrSettings.STEREO_INPUT_SBS, "👥 SBS Pair"),
+                        Pair(VrSettings.STEREO_INPUT_TOP_BOTTOM, "↕️ Top-Bottom")
+                    )
+                    stereoModes.forEach { (mode, label) ->
+                        val isSelected = settings.stereoInputMode == mode
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) VrVioletNeon else Color(0xFF131D31))
+                                .border(1.dp, if (isSelected) VrVioletNeon else Color(0xFF26334D), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onSettingsChanged(settings.copy(stereoInputMode = mode, presetName = VrSettings.PRESET_CUSTOM))
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (isSelected) Color.Black else VrTextPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -267,6 +403,11 @@ fun SettingsScreen(
 
             // Head Tracking & Sensors Card
             SettingGroupCard(title = "HEAD TRACKING & SENSORS (3DoF)", icon = Icons.Default.Explore) {
+                val context = LocalContext.current
+                val headPose by remember(context) {
+                    VrPreferencesRepository.getInstance(context).headPoseFlow
+                }.collectAsStateWithLifecycle()
+
                 // Master Enable Toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -281,7 +422,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = settings.headTrackingSensorName,
+                            text = headPose.sensorName,
                             style = MaterialTheme.typography.bodySmall,
                             color = VrCyanNeon,
                             fontSize = 11.sp
@@ -302,9 +443,9 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     // Live Telemetry Badges
-                    val yawDeg = (settings.headYaw * 180f / Math.PI.toFloat()).toInt()
-                    val pitchDeg = (settings.headPitch * 180f / Math.PI.toFloat()).toInt()
-                    val rollDeg = (settings.headRoll * 180f / Math.PI.toFloat()).toInt()
+                    val yawDeg = (headPose.yaw * 180f / Math.PI.toFloat()).toInt()
+                    val pitchDeg = (headPose.pitch * 180f / Math.PI.toFloat()).toInt()
+                    val rollDeg = (headPose.roll * 180f / Math.PI.toFloat()).toInt()
 
                     Row(
                         modifier = Modifier

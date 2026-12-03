@@ -10,8 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import androidx.core.content.ContextCompat
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
@@ -20,7 +20,6 @@ import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.AudioManager
-import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.opengl.GLSurfaceView
@@ -85,11 +84,10 @@ class VrOverlayService : Service() {
     private var glSurfaceView: GLSurfaceView? = null
     private var sbsRenderer: VrSbsRenderer? = null
     private var surface: Surface? = null
-    private var projectionImageReader: ImageReader? = null
-    @Volatile
-    private var isShutterSamplingExternalApp = false
-    @Volatile
-    private var isReadyForCleanExternalCapture = false
+    private var cachedSurfaceTexture: SurfaceTexture? = null
+    private var currentCaptureW = 0
+    private var currentCaptureH = 0
+    private var currentCaptureDpi = 0
 
     // Floating Interactive Controls & Gear VR Touchpad UI
     private var floatingHudView: View? = null
@@ -133,8 +131,8 @@ class VrOverlayService : Service() {
             vibrateBriefly(durationMs)
         }.also { it.start() }
 
-        headTracker = VrHeadTracker(applicationContext) { yaw, pitch, roll ->
-            sbsRenderer?.updateHeadPose(yaw, pitch, roll)
+        headTracker = VrHeadTracker(applicationContext) { yaw, pitch, roll, matrix ->
+            sbsRenderer?.updateHeadPose(yaw, pitch, roll, matrix)
             glSurfaceView?.requestRender()
         }.also {
             if (currentSettings.headTrackingEnabled) {
@@ -160,24 +158,57 @@ class VrOverlayService : Service() {
         }
 
         scope.launch {
+            var isFirstEmission = true
             prefsRepo.settingsFlow.collect { newSettings ->
-                val trackingChanged = newSettings.headTrackingEnabled != currentSettings.headTrackingEnabled
+                val prev = currentSettings
+                val trackingChanged = newSettings.headTrackingEnabled != prev.headTrackingEnabled
+                val passThroughChanged = newSettings.touchPassThrough != prev.touchPassThrough
+                val cameraNeedsChanged = (newSettings.handTrackingEnabled != prev.handTrackingEnabled) ||
+                    (newSettings.arPassthroughEnabled != prev.arPassthroughEnabled)
+                val voiceChanged = newSettings.voiceControlEnabled != prev.voiceControlEnabled
+                val hudChanged = isFirstEmission ||
+                    newSettings.isTouchPeekMode != prev.isTouchPeekMode ||
+                    newSettings.isPaused != prev.isPaused ||
+                    newSettings.scale != prev.scale ||
+                    newSettings.ipdOffset != prev.ipdOffset ||
+                    newSettings.arPassthroughEnabled != prev.arPassthroughEnabled ||
+                    newSettings.handTrackingEnabled != prev.handTrackingEnabled ||
+                    newSettings.cinemaScreenEnabled != prev.cinemaScreenEnabled
+                val touchpadUiChanged = isFirstEmission ||
+                    newSettings.isTouchPeekMode != prev.isTouchPeekMode ||
+                    newSettings.gearVrTouchpadEnabled != prev.gearVrTouchpadEnabled ||
+                    newSettings.touchpadMode != prev.touchpadMode ||
+                    newSettings.touchpadSwipeScrolls != prev.touchpadSwipeScrolls
+
+                isFirstEmission = false
                 currentSettings = newSettings
                 sbsRenderer?.settings = newSettings
+
                 if (trackingChanged) {
                     if (newSettings.headTrackingEnabled) {
                         headTracker?.start()
                     } else {
                         headTracker?.stop()
-                        sbsRenderer?.updateHeadPose(0f, 0f, 0f)
+                        sbsRenderer?.updateHeadPose(0f, 0f, 0f, null)
                     }
                 }
                 glSurfaceView?.requestRender()
-                cameraHandController?.updateStateFromSettings()
-                voiceControlManager?.updateFromSettings()
-                updateTouchPassThroughFlag()
-                updateHudViews()
-                updateSideTouchpadViews()
+
+                if (cameraNeedsChanged) {
+                    cameraHandController?.updateStateFromSettings()
+                }
+                if (voiceChanged) {
+                    voiceControlManager?.updateFromSettings()
+                }
+                if (passThroughChanged) {
+                    updateTouchPassThroughFlag()
+                }
+                if (hudChanged) {
+                    updateHudViews()
+                }
+                if (touchpadUiChanged) {
+                    updateSideTouchpadViews()
+                }
                 _liveSettings.value = newSettings
             }
         }
@@ -187,28 +218,7 @@ class VrOverlayService : Service() {
             prefsRepo.setDwellProgress(0f)
         }
 
-        // Periodic clean snapshot refresh when viewing external apps (outside MainActivity)
-        scope.launch {
-            var wasMainActivityVisible = VrFrameHolder.isMainActivityVisible
-            var lastExternalRefreshTime = 0L
-            while (isActive) {
-                delay(200L)
-                val isMainVis = VrFrameHolder.isMainActivityVisible
-                if (_isOverlayRunning.value &&
-                    !isMainVis &&
-                    !currentSettings.isPaused &&
-                    !currentSettings.isTouchPeekMode
-                ) {
-                    val now = SystemClock.uptimeMillis()
-                    val justLeftMainActivity = wasMainActivityVisible && !isMainVis
-                    if (justLeftMainActivity || (now - lastExternalRefreshTime >= 1100L)) {
-                        lastExternalRefreshTime = now
-                        requestCleanExternalAppFrame()
-                    }
-                }
-                wasMainActivityVisible = isMainVis
-            }
-        }
+
 
         // Automatically upgrade overlay window to TYPE_ACCESSIBILITY_OVERLAY if user enables Accessibility Service while running
         scope.launch {
@@ -284,6 +294,12 @@ class VrOverlayService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        headTracker?.onDisplayRotationChanged()
+        resizeVirtualDisplayIfNeeded()
+    }
+
     fun recenterHeadPose() {
         headTracker?.recenter()
         prefsRepo.recenterCursor()
@@ -357,11 +373,6 @@ class VrOverlayService : Service() {
             // Ensure glSurfaceView has FLAG_NOT_TOUCHABLE during gesture injection
             temporarilyEnsurePassThroughForGesture()
             a11y.dispatchTapAtCursor()
-            if (!VrFrameHolder.isMainActivityVisible) {
-                mainHandler.postDelayed({
-                    requestCleanExternalAppFrame()
-                }, 320L)
-            }
         } else {
             MainActivity.dispatchInAppTouchAtNormalized(s.cursorX, s.cursorY)
         }
@@ -502,6 +513,7 @@ class VrOverlayService : Service() {
             }, mainHandler)
 
             setupOverlayViews()
+            cachedSurfaceTexture?.let { setupVirtualDisplay(it) }
         } catch (e: Exception) {
             Log.e(tag, "Failed to start MediaProjection: ${e.message}", e)
             stopSelf()
@@ -512,7 +524,8 @@ class VrOverlayService : Service() {
         val overlayFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                WindowManager.LayoutParams.FLAG_SECURE
 
         val initialFlags = if (currentSettings.touchPassThrough) {
             overlayFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -525,7 +538,7 @@ class VrOverlayService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT,
             windowType,
             initialFlags,
-            PixelFormat.TRANSLUCENT
+            PixelFormat.OPAQUE
         ).apply {
             gravity = Gravity.FILL
         }
@@ -535,9 +548,11 @@ class VrOverlayService : Service() {
         val (wm, windowType) = resolveOverlayWindowManagerAndType()
         activeWindowManager = wm
 
-        // 1. Fullscreen GLSurfaceView for SBS rendering
+        // 1. Fullscreen GLSurfaceView for SBS rendering (opaque layer skips underlying SurfaceFlinger blending)
         glSurfaceView = GLSurfaceView(this).apply {
             setEGLContextClientVersion(2)
+            preserveEGLContextOnPause = true
+            holder.setFormat(PixelFormat.OPAQUE)
             setZOrderOnTop(false)
         }
 
@@ -559,7 +574,8 @@ class VrOverlayService : Service() {
         }
 
         glSurfaceView?.setRenderer(sbsRenderer)
-        glSurfaceView?.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        glSurfaceView?.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+        glSurfaceView?.requestRender()
 
         setupGestureDetectors()
         glSurfaceView?.setOnGenericMotionListener { v, event ->
@@ -604,7 +620,8 @@ class VrOverlayService : Service() {
             val overlayFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                    WindowManager.LayoutParams.FLAG_SECURE
 
             params.flags = if (currentSettings.touchPassThrough) {
                 overlayFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -660,137 +677,81 @@ class VrOverlayService : Service() {
         return true
     }
 
+    private fun computeScaledCaptureMetrics(): Triple<Int, Int, Int> {
+        val rawW: Int
+        val rawH: Int
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = defaultWindowManager.currentWindowMetrics.bounds
+            rawW = bounds.width().coerceAtLeast(320)
+            rawH = bounds.height().coerceAtLeast(320)
+        } else {
+            val size = Point()
+            @Suppress("DEPRECATION")
+            defaultWindowManager.defaultDisplay.getRealSize(size)
+            rawW = size.x.coerceAtLeast(320)
+            rawH = size.y.coerceAtLeast(320)
+        }
+        val baseDpi = resources.displayMetrics.densityDpi.coerceAtLeast(160)
+        val maxDim = maxOf(rawW, rawH)
+        return if (maxDim > 1920) {
+            val scale = 1920f / maxDim.toFloat()
+            val scaledW = ((rawW * scale).toInt() and 0xFFFE).coerceAtLeast(320)
+            val scaledH = ((rawH * scale).toInt() and 0xFFFE).coerceAtLeast(320)
+            val scaledDpi = (baseDpi * scale).toInt().coerceAtLeast(120)
+            Triple(scaledW, scaledH, scaledDpi)
+        } else {
+            Triple(rawW, rawH, baseDpi)
+        }
+    }
+
+    private fun resizeVirtualDisplayIfNeeded() {
+        val vd = virtualDisplay ?: return
+        val st = cachedSurfaceTexture ?: return
+        val (captureW, captureH, densityDpi) = computeScaledCaptureMetrics()
+        if (captureW != currentCaptureW || captureH != currentCaptureH) {
+            currentCaptureW = captureW
+            currentCaptureH = captureH
+            currentCaptureDpi = densityDpi
+            try {
+                st.setDefaultBufferSize(captureW, captureH)
+                vd.resize(captureW, captureH, densityDpi)
+                glSurfaceView?.requestRender()
+                Log.i(tag, "Resized VirtualDisplay to ${captureW}x${captureH} at ${densityDpi}dpi")
+            } catch (e: Exception) {
+                Log.w(tag, "Error resizing VirtualDisplay: ${e.message}")
+            }
+        }
+    }
+
     private fun setupVirtualDisplay(surfaceTexture: SurfaceTexture) {
-        val windowMetrics = defaultWindowManager.defaultDisplay
-        val size = Point()
-        @Suppress("DEPRECATION")
-        windowMetrics.getRealSize(size)
-        val captureW = (size.x / 2).coerceIn(320, 720)
-        val captureH = (size.y / 2).coerceIn(480, 1440)
-        val densityDpi = resources.displayMetrics.densityDpi
+        cachedSurfaceTexture = surfaceTexture
+        val mp = mediaProjection ?: return
+
+        val (captureW, captureH, densityDpi) = computeScaledCaptureMetrics()
+        currentCaptureW = captureW
+        currentCaptureH = captureH
+        currentCaptureDpi = densityDpi
 
         surfaceTexture.setDefaultBufferSize(captureW, captureH)
+        surface?.release()
+        val surf = Surface(surfaceTexture)
+        surface = surf
 
         try {
-            projectionImageReader?.close()
-            projectionImageReader = ImageReader.newInstance(
-                captureW,
-                captureH,
-                PixelFormat.RGBA_8888,
-                2
-            ).apply {
-                setOnImageAvailableListener({ reader ->
-                    val image = try {
-                        reader.acquireLatestImage()
-                    } catch (_: Exception) {
-                        null
-                    } ?: return@setOnImageAvailableListener
-
-                    try {
-                        // When MainActivity is visible, MainActivity feeds its own Window directly
-                        // into VrFrameHolder via PixelCopy/Canvas with zero overlay interference.
-                        // When viewing external apps, only accept frames when the overlay is hidden
-                        // (either Touch Peek mode or during the verified clean shutter window).
-                        val canAcceptExternalFrame = !VrFrameHolder.isMainActivityVisible &&
-                                (currentSettings.isTouchPeekMode || isReadyForCleanExternalCapture)
-
-                        if (canAcceptExternalFrame) {
-                            val plane = image.planes[0]
-                            val buffer = plane.buffer
-                            val pixelStride = plane.pixelStride
-                            val rowStride = plane.rowStride
-                            val rowPadding = rowStride - pixelStride * captureW
-                            val bmpWidth = captureW + rowPadding / pixelStride
-
-                            // Verify left-edge vertical center marker (x = 2, y = captureH / 2) is NOT present
-                            val markerY = captureH / 2
-                            val markerOffset = (markerY * rowStride) + (2 * pixelStride)
-                            var isFeedbackFrame = false
-                            if (markerOffset >= 0 && markerOffset + 3 < buffer.limit()) {
-                                val r = buffer.get(markerOffset).toInt() and 0xFF
-                                val g = buffer.get(markerOffset + 1).toInt() and 0xFF
-                                val b = buffer.get(markerOffset + 2).toInt() and 0xFF
-                                // Matches vec4(0.051, 0.949, 0.741, 1.0) -> rgb(13, 242, 189)
-                                if (r in 0..45 && g in 200..255 && b in 145..225) {
-                                    isFeedbackFrame = true
-                                }
-                            }
-
-                            if (!isFeedbackFrame || currentSettings.isTouchPeekMode) {
-                                buffer.position(0)
-                                val rawBmp = Bitmap.createBitmap(bmpWidth, captureH, Bitmap.Config.ARGB_8888)
-                                rawBmp.copyPixelsFromBuffer(buffer)
-                                val cropped = if (bmpWidth != captureW) {
-                                    Bitmap.createBitmap(rawBmp, 0, 0, captureW, captureH).also {
-                                        rawBmp.recycle()
-                                    }
-                                } else {
-                                    rawBmp
-                                }
-
-                                isReadyForCleanExternalCapture = false
-                                VrFrameHolder.updateFromCleanProjection(cropped)
-                                glSurfaceView?.requestRender()
-
-                                if (isShutterSamplingExternalApp) {
-                                    mainHandler.post {
-                                        restoreOverlayAlphaAfterShutter()
-                                    }
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {
-                    } finally {
-                        image.close()
-                    }
-                }, mainHandler)
-            }
-
-            surface = projectionImageReader?.surface
-
-            virtualDisplay = mediaProjection?.createVirtualDisplay(
+            virtualDisplay?.release()
+            virtualDisplay = mp.createVirtualDisplay(
                 "VrSbsVirtualDisplay",
                 captureW,
                 captureH,
                 densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                surface,
+                surf,
                 null,
-                null
+                mainHandler
             )
-            Log.i(tag, "VirtualDisplay created: ${captureW}x${captureH} at ${densityDpi}dpi")
+            Log.i(tag, "VirtualDisplay created directly with hardware Surface: ${captureW}x${captureH} at ${densityDpi}dpi")
         } catch (e: Exception) {
             Log.e(tag, "Error creating VirtualDisplay", e)
-        }
-    }
-
-    private fun restoreOverlayAlphaAfterShutter() {
-        val targetAlpha = if (currentSettings.isTouchPeekMode) 0.0f else 1.0f
-        glSurfaceView?.alpha = targetAlpha
-        floatingHudView?.alpha = 1.0f
-        sideTouchpadView?.alpha = 1.0f
-        isReadyForCleanExternalCapture = false
-        isShutterSamplingExternalApp = false
-    }
-
-    fun requestCleanExternalAppFrame() {
-        val view = glSurfaceView ?: return
-        if (isShutterSamplingExternalApp || VrFrameHolder.isMainActivityVisible) return
-        isShutterSamplingExternalApp = true
-        mainHandler.post {
-            try {
-                projectionImageReader?.acquireLatestImage()?.close()
-            } catch (_: Exception) {}
-            isReadyForCleanExternalCapture = true
-            view.alpha = 0.0f
-            floatingHudView?.alpha = 0.0f
-            sideTouchpadView?.alpha = 0.0f
-            // Safety timeout to restore overlay alpha even if external screen is static
-            mainHandler.postDelayed({
-                if (isShutterSamplingExternalApp) {
-                    restoreOverlayAlphaAfterShutter()
-                }
-            }, 95L)
         }
     }
 
@@ -1125,7 +1086,9 @@ class VrOverlayService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             windowType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_SECURE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -1463,7 +1426,9 @@ class VrOverlayService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             windowType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_SECURE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
@@ -1504,10 +1469,20 @@ class VrOverlayService : Service() {
         }
 
         val modeToggleBtn = expanded.getChildAt(2) as? TextView
-        modeToggleBtn?.text = if (currentSettings.touchpadSwipeScrolls) "📜 SCROLL" else "🎯 CURSOR"
+        val mode = currentSettings.touchpadMode
+        modeToggleBtn?.text = when (mode) {
+            VrSettings.TOUCHPAD_MODE_POINTER -> "🎯 AIM & TAP"
+            VrSettings.TOUCHPAD_MODE_SCROLL -> "📜 SCROLL"
+            VrSettings.TOUCHPAD_MODE_ZOOM_IPD -> "🔍 ZOOM/IPD"
+            else -> "🎯 AIM"
+        }
         (modeToggleBtn?.background as? GradientDrawable)?.setColor(
-            if (currentSettings.touchpadSwipeScrolls) Color.parseColor("#B388FF")
-            else Color.parseColor("#00E5FF")
+            when (mode) {
+                VrSettings.TOUCHPAD_MODE_POINTER -> Color.parseColor("#00E5FF")
+                VrSettings.TOUCHPAD_MODE_SCROLL -> Color.parseColor("#B388FF")
+                VrSettings.TOUCHPAD_MODE_ZOOM_IPD -> Color.parseColor("#00E676")
+                else -> Color.parseColor("#00E5FF")
+            }
         )
     }
 
@@ -1538,13 +1513,17 @@ class VrOverlayService : Service() {
         val touchPeek = root.getChildAt(2) as? LinearLayout ?: return
 
         if (currentSettings.isTouchPeekMode) {
-            glSurfaceView?.visibility = View.GONE
+            if (glSurfaceView?.visibility != View.GONE) {
+                glSurfaceView?.visibility = View.GONE
+            }
             expanded.visibility = View.GONE
             collapsed.visibility = View.GONE
             touchPeek.visibility = View.VISIBLE
         } else {
-            glSurfaceView?.visibility = View.VISIBLE
-            glSurfaceView?.requestRender()
+            if (glSurfaceView?.visibility != View.VISIBLE) {
+                glSurfaceView?.visibility = View.VISIBLE
+                glSurfaceView?.requestRender()
+            }
             touchPeek.visibility = View.GONE
             if (isHudMinimized) {
                 expanded.visibility = View.GONE
@@ -1773,6 +1752,31 @@ class VrOverlayService : Service() {
         container.addView(cinemaCurveLabel)
         container.addView(cinemaCurveSeek)
 
+        // 6. Virtual Screen Width (YouTube VR style horizontal length)
+        val widthLabel = TextView(this).apply {
+            text = "Virtual Screen Width: ${String.format("%.1f m", currentSettings.cinemaScreenWidth)} (YouTube VR = 3.1m)"
+            setTextColor(Color.parseColor("#00E676"))
+            textSize = 11f
+            setPadding(0, 8, 0, 0)
+        }
+        val widthSeek = SeekBar(this).apply {
+            max = 33
+            progress = ((currentSettings.cinemaScreenWidth - 1.5f) * 10f).toInt().coerceIn(0, 33)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        val widthM = 1.5f + progress / 10f
+                        widthLabel.text = "Virtual Screen Width: ${String.format("%.1f m", widthM)} (YouTube VR = 3.1m)"
+                        prefsRepo.setCinemaScreenWidth(widthM)
+                    }
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        container.addView(widthLabel)
+        container.addView(widthSeek)
+
         // Done button
         val doneBtn = TextView(this).apply {
             text = "Done & Apply"
@@ -1869,13 +1873,10 @@ class VrOverlayService : Service() {
         sbsRenderer?.release()
         sbsRenderer = null
 
-        try {
-            projectionImageReader?.close()
-        } catch (_: Exception) {}
-        projectionImageReader = null
-
         surface?.release()
         surface = null
+
+        cachedSurfaceTexture = null
 
         virtualDisplay?.release()
         virtualDisplay = null
